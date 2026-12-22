@@ -424,7 +424,7 @@ public sealed partial class Database : IDisposable
                 SELECT d.path FROM dirty_folders d
                 WHERE d.volume_id = $v AND d.retry_after <= $t AND NOT EXISTS(
                     SELECT 1 FROM files f WHERE f.path > d.path || '\' AND f.path < d.path || ']'
-                        AND f.state = 'new' AND f.retry_after <= $t
+                        AND +f.state = 'new' AND f.retry_after <= $t -- '+': search by path, not among all new files
                         AND instr(substr(f.path, length(d.path) + 2), '\') = 0)
                 LIMIT $n
                 """, ("$v", volumeId), ("$t", Seconds()), ("$n", count));

@@ -176,6 +176,10 @@ public sealed partial class Engine
         {
             report = MediaInfoReport.Parse(measurer.Measure(physical));
         }
+        catch (ObjectDisposedException) when (_stopping)
+        {
+            return;
+        }
         catch (Exception e) when (e is MeasureException or JsonException)
         {
             if (_stopping)

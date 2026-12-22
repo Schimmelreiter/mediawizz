@@ -158,6 +158,20 @@ public sealed class MeasureDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void Looking_for_folders_stays_fast()
+    {
+        for (var i = 0; i < 6000; i++)
+        {
+            var file = See($@"E:\P\G\Film {i / 3}\{i % 3}.avi", i);
+            if (i % 3 == 0)
+                _db.SetReport(file, new FileReport());
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Empty(_db.DirtyFolders(_v, 200));
+        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
     public void Postponed_files_do_not_hold_up_the_folder()
     {
         var a = See(F + @"\a.avi", 1);
