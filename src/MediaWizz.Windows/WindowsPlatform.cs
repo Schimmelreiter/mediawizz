@@ -236,6 +236,10 @@ public sealed class WindowsPlatform : IPlatform
             using var handle = CreateFileW(path + ":" + name, GENERIC_WRITE, FILE_SHARE_ALL, IntPtr.Zero, CREATE_ALWAYS, 0, IntPtr.Zero);
             if (handle.IsInvalid)
                 throw new System.ComponentModel.Win32Exception();
+            // -1: what is written through this handle leaves the dates of the file alone. Otherwise the
+            // file looks edited to anyone who looks before the dates are put back, also to MediaWizz itself.
+            var keep = new FILE_BASIC_INFO { CreationTime = -1, LastAccessTime = -1, LastWriteTime = -1, ChangeTime = -1 };
+            SetFileInformationByHandle(handle, 0, ref keep, size);
             using var stream = new FileStream(handle, FileAccess.Write, 1);
             stream.Write(System.Text.Encoding.UTF8.GetBytes(text));
         }

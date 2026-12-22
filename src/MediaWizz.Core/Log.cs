@@ -13,10 +13,20 @@ public sealed class Log
     {
         _directory = directory;
         Directory.CreateDirectory(directory);
-        foreach (var old in Directory.GetFiles(directory, "mediawizz-*.log")
-                     .Where(f => File.GetLastWriteTime(f) < DateTime.Now.AddDays(-30)))
+        RemoveOld();
+    }
+
+    /// <summary>Called at start and once a day; the service runs for months.</summary>
+    public void RemoveOld()
+    {
+        try
         {
-            try { File.Delete(old); } catch (IOException) { }
+            foreach (var old in Directory.GetFiles(_directory, "mediawizz-*.log")
+                         .Where(f => File.GetLastWriteTime(f) < DateTime.Now.AddDays(-30)))
+                File.Delete(old);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
         }
     }
 
@@ -37,7 +47,7 @@ public sealed class Log
             {
                 File.AppendAllText(CurrentFile, line, new UTF8Encoding(false));
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 // A log line is not worth stopping the service for.
             }

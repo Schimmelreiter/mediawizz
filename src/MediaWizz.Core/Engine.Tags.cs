@@ -17,8 +17,20 @@ public sealed partial class Engine
     private readonly Lock _tagGate = new();
     private Task _tagWork = Task.CompletedTask;
 
+    /// <summary>Files whose new tags are in the database but not yet at the file. Their stream is out of date and must not win.</summary>
+    private readonly Dictionary<string, int> _unwritten = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>What has to be written for a file, or for a movie as a whole.</summary>
-    private sealed record TagChange(FileRecord File, List<string> Tags);
+    /// <param name="FromStream">The tags were read from the stream just now, so it is not written again.</param>
+    private sealed record TagChange(FileRecord File, List<string> Tags, bool FromStream = false);
+
+    /// <summary>True while new tags of this file are on their way to it. Its stream and its dates are in between then.</summary>
+    private bool IsBeingTagged(string path)
+    {
+        lock (_unwritten)
+            return _unwritten.ContainsKey(path);
+    }
+
 
     private (Settings Settings, Vocabulary Words) TagRules()
     {
@@ -309,7 +321,8 @@ public sealed partial class Engine
     {
         lock (_tagGate)
         {
-            _tagWork.Wait(TimeSpan.FromSeconds(30)); // our own changes first, or the old stream would win
+            if (IsBeingTagged(file.Path))
+                return;
             var (settings, words) = TagRules();
             if (StreamTags(physical) is not { } raw)
                 return;
@@ -324,7 +337,7 @@ public sealed partial class Engine
                 return;
             if (!Tag.SameSet(now, old))
                 _log.Info($"tags from the file: {file.Path} [{string.Join("; ", old)}] -> [{string.Join("; ", now)}]");
-            Store(db, [new TagChange(file, now)]);
+            Store(db, [new TagChange(file, now, FromStream: settings.Tags.Stream && raw.SequenceEqual(now))]);
         }
     }
 
@@ -360,6 +373,11 @@ public sealed partial class Engine
             }
         }
 
+        lock (_unwritten)
+        {
+            foreach (var change in changes)
+                _unwritten[change.File.Path] = _unwritten.GetValueOrDefault(change.File.Path) + 1;
+        }
         foreach (var change in changes)
             db.SetTags(change.File, change.Tags);
 
@@ -367,7 +385,16 @@ public sealed partial class Engine
         _tagWork = _tagWork.ContinueWith(_ =>
         {
             foreach (var change in changes)
+            {
                 Attempt(change.File.Path, () => WriteTags(paths, settings.Tags, change));
+                lock (_unwritten)
+                {
+                    if (_unwritten.GetValueOrDefault(change.File.Path) <= 1)
+                        _unwritten.Remove(change.File.Path);
+                    else
+                        _unwritten[change.File.Path]--;
+                }
+            }
             foreach (var (folder, movie) in movies)
             {
                 (string, bool) Kind(string t) => (t, t == movie.Genre || words.Find(t)?.Kind == TagKind.Genre);
@@ -400,7 +427,7 @@ public sealed partial class Engine
     {
         if (paths.ToPhysical(change.File.Path) is not { } physical || !File.Exists(physical))
             return;
-        if (settings.Stream)
+        if (settings.Stream && !change.FromStream)
         {
             if (change.Tags.Count > 0)
                 _platform.WriteStream(physical, TagStream, string.Join(',', change.Tags));

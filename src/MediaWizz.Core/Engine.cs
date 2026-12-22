@@ -40,6 +40,9 @@ public sealed partial class Engine
     private bool _rootsChanged = true;
     private Database? _db;
     private readonly HomeAssistantLink _home;
+    private readonly List<Thread> _walks = [];
+    private DateTime _nextBackup = DateTime.MinValue;
+    private (DateTime Time, long Files, long Waiting, long ToCheck, long Bytes, long Problems) _counts;
 
     public Engine(IPlatform platform, string dataDirectory, Log log)
     {
@@ -184,12 +187,29 @@ public sealed partial class Engine
         }
         StartMeasuring(db);
 
+        if (DateTime.Now >= _nextBackup)
+            DailyCare(db);
+    }
+
+    /// <summary>Once a day: a copy of the database, and old events and logs go.</summary>
+    private void DailyCare(Database db)
+    {
         var backups = DataLocation.BackupDirectory(_dataDirectory);
-        if (db.LastBackup(backups) is not { } last || DateTime.Now - last >= BackupInterval)
+        var last = db.LastBackup(backups);
+        if (last is { } time && DateTime.Now - time < BackupInterval)
         {
-            var file = db.Backup(backups);
-            _log.Info($"database backup {file}");
+            _nextBackup = time + BackupInterval;
+            return;
         }
+        // Whatever happens, not again at the next round: a full drive must not be filled with attempts.
+        _nextBackup = DateTime.Now.AddHours(1);
+        var file = db.Backup(backups);
+        _nextBackup = DateTime.Now + BackupInterval;
+        _log.Info($"database backup {file}");
+        var gone = db.ForgetEvents(TimeSpan.FromDays(180));
+        if (gone > 0)
+            _log.Info($"{gone:N0} old events removed");
+        _log.RemoveOld();
     }
 
     private void NeedsWalk(string volumeGuid)
@@ -357,7 +377,8 @@ public sealed partial class Engine
     private void See(Database db, long volumeId, string logical, string physical)
     {
         var info = new FileInfo(physical);
-        if (!info.Exists)
+        // While MediaWizz writes tags to the file, its dates are not to be trusted; the journal reports that write too.
+        if (!info.Exists || IsBeingTagged(logical))
             return;
         var seen = db.RecordSeen(logical, volumeId, _platform.FileReference(physical), info.Length, info.LastWriteTimeUtc.Ticks);
         if (seen != SeenResult.Unchanged)
@@ -397,7 +418,7 @@ public sealed partial class Engine
         var links = paths.Links.Where(l => string.Equals(_platform.VolumeGuidOf(l.Physical), guid, StringComparison.OrdinalIgnoreCase)).ToList();
 
         // A thread of its own: the background mode (lowest I/O priority) belongs to a thread.
-        new Thread(() =>
+        var thread = new Thread(() =>
         {
             JournalBatch? position = null;
             var first = db.GetJournalPosition(volumeId).NextUsn is null;
@@ -414,12 +435,12 @@ public sealed partial class Engine
                     {
                         while (!MayWork(guid))
                         {
-                            if (!_volumes.Any(v => v.Guid == guid && v.Online))
-                            {
-                                throw new IOException("volume went offline");
-                            }
-                            Thread.Sleep(Tick);
+                            if (_stopping || !_volumes.Any(v => v.Guid == guid && v.Online))
+                                throw new IOException(_stopping ? "service stops" : "volume went offline");
+                            Thread.Sleep(500);
                         }
+                        if (_stopping)
+                            throw new IOException("service stops");
                         var folder = folders.Pop();
                         List<FileSystemInfo> entries;
                         try
@@ -462,7 +483,8 @@ public sealed partial class Engine
             catch (Exception e)
             {
                 complete = false;
-                _log.Error($"walk of {volume.Mount}", e);
+                if (!_stopping)
+                    _log.Error($"walk of {volume.Mount}", e);
             }
             try
             {
@@ -499,6 +521,7 @@ public sealed partial class Engine
                     if (!complete)
                         _needsWalk.Add(guid);
                     _walking.Remove(guid);
+                    _walks.Remove(Thread.CurrentThread);
                 }
             }
         })
@@ -506,7 +529,10 @@ public sealed partial class Engine
             IsBackground = true,
             Name = "walk " + volume.Mount,
             Priority = ThreadPriority.Lowest,
-        }.Start();
+        };
+        lock (_gate)
+            _walks.Add(thread);
+        thread.Start();
     }
 
     private Task<PipeResponse> HandleAsync(PipeRequest request)
@@ -653,10 +679,14 @@ public sealed partial class Engine
         var link = home.Connection == HomeConnection.None ? null
             : _home.Connected ? Text.Get("ha.connected")
             : _home.Error ?? Text.Get("ha.connecting");
-        var files = db?.CountFiles() ?? 0;
-        var waiting = db?.CountWaiting() ?? 0;
-        var (toCheck, bytes) = db?.CountToCheck(check, ffmpeg is not null) ?? (0, 0);
-        var problems = db?.CountProblems() ?? 0;
+        // Counting reads the whole list of files. Tray, command line and Home Assistant ask every few seconds.
+        var counts = _counts;
+        if (db is not null && DateTime.UtcNow - counts.Time > TimeSpan.FromSeconds(10))
+        {
+            var (count, size) = db.CountToCheck(check, ffmpeg is not null);
+            _counts = counts = (DateTime.UtcNow, db.CountFiles(), db.CountWaiting(), count, size, db.CountProblems());
+        }
+        var (_, files, waiting, toCheck, bytes, problems) = counts;
         var events = db?.RecentEvents(10).Select(e => $"{e.Time} {e.Kind} {e.Path} {e.Detail}".TrimEnd()).ToList() ?? [];
         lock (_gate)
         {

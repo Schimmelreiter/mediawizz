@@ -29,7 +29,7 @@ public sealed record FileRecord(
 /// </summary>
 public sealed partial class Database : IDisposable
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
 
@@ -141,6 +141,16 @@ public sealed partial class Database : IDisposable
                     PRIMARY KEY(file_id, tag)) WITHOUT ROWID;
                 CREATE INDEX tags_tag ON tags(tag);
                 PRAGMA user_version = 4;
+                COMMIT;
+                """);
+        }
+        if (version < 5)
+        {
+            // For "which checksum was verified longest ago", asked every few seconds once everything is checked.
+            Execute("""
+                BEGIN;
+                CREATE INDEX files_verified ON files(volume_id, verified) WHERE state = 'measured' AND crc_state = 'ok';
+                PRAGMA user_version = 5;
                 COMMIT;
                 """);
         }
@@ -289,11 +299,11 @@ public sealed partial class Database : IDisposable
             else
             {
                 // The folder file moves along and holds names only, so nothing has to be rewritten.
-                var prefix = oldPath.TrimEnd('\\') + "\\";
+                var (from, to) = Range(oldPath);
                 count = Execute("""
                     UPDATE OR REPLACE files SET path = $n || substr(path, length($o) + 1)
-                    WHERE substr(path, 1, length($p)) = $p COLLATE NOCASE
-                    """, ("$n", newPath.TrimEnd('\\')), ("$o", oldPath.TrimEnd('\\')), ("$p", prefix));
+                    WHERE path > $f AND path < $u
+                    """, ("$n", newPath.TrimEnd('\\')), ("$o", oldPath.TrimEnd('\\')), ("$f", from), ("$u", to));
             }
             if (count > 0)
                 AddEventLocked("renamed", newPath, folder ? $"{oldPath} ({count})" : oldPath);
@@ -331,10 +341,10 @@ public sealed partial class Database : IDisposable
     {
         lock (_gate)
         {
+            var (from, to) = Range(folder);
             using var cmd = Command("""
-                SELECT path FROM files
-                WHERE volume_id = $v AND state <> 'deleted' AND substr(path, 1, length($p)) = $p COLLATE NOCASE
-                """, ("$v", volumeId), ("$p", folder.TrimEnd('\\') + "\\"));
+                SELECT path FROM files WHERE path > $f AND path < $u AND volume_id = $v AND state <> 'deleted'
+                """, ("$v", volumeId), ("$f", from), ("$u", to));
             using var r = cmd.ExecuteReader();
             var list = new List<string>();
             while (r.Read())
@@ -518,6 +528,14 @@ public sealed partial class Database : IDisposable
         Execute("INSERT INTO events(time, kind, path, detail) VALUES($t, $k, $p, $d)",
             ("$t", Now()), ("$k", kind), ("$p", path), ("$d", detail));
 
+    /// <summary>Removes events older than this. Returns how many.</summary>
+    public int ForgetEvents(TimeSpan age)
+    {
+        lock (_gate)
+            return Execute("DELETE FROM events WHERE time < $t",
+                ("$t", DateTime.UtcNow.Subtract(age).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)));
+    }
+
     public IReadOnlyList<(string Time, string Kind, string? Path, string? Detail)> RecentEvents(int count)
     {
         lock (_viewGate)
@@ -538,11 +556,19 @@ public sealed partial class Database : IDisposable
     {
         Directory.CreateDirectory(directory);
         var target = System.IO.Path.Combine(directory, $"mediawizz-{DateTime.Now:yyyyMMdd-HHmmss}.db");
-        lock (_gate)
+        try
         {
-            using var copy = new SqliteConnection($"Data Source={target};Pooling=False");
-            copy.Open();
-            _db.BackupDatabase(copy);
+            lock (_gate)
+            {
+                using var copy = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = target, Pooling = false }.ToString());
+                copy.Open();
+                _db.BackupDatabase(copy);
+            }
+        }
+        catch
+        {
+            try { File.Delete(target); } catch (IOException) { } // half a copy is worth nothing
+            throw;
         }
         foreach (var old in Directory.GetFiles(directory, "mediawizz-*.db").OrderDescending().Skip(keep))
             File.Delete(old);

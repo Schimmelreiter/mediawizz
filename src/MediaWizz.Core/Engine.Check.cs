@@ -23,13 +23,18 @@ public sealed partial class Engine
 
     private string? Ffmpeg()
     {
+        string given;
         lock (_gate)
         {
-            var given = _settings.Check.Ffmpeg;
-            if (_ffmpeg.Given != given || DateTime.Now - _ffmpeg.Time > TimeSpan.FromMinutes(1))
-                _ffmpeg = (given, _platform.FindProgram(given, "ffmpeg.exe"), DateTime.Now);
-            return _ffmpeg.Found;
+            given = _settings.Check.Ffmpeg;
+            if (_ffmpeg.Given == given && DateTime.Now - _ffmpeg.Time <= TimeSpan.FromMinutes(1))
+                return _ffmpeg.Found;
         }
+        // Outside the lock: the search looks into every folder of PATH, and one of them may be slow.
+        var found = _platform.FindProgram(given, "ffmpeg.exe");
+        lock (_gate)
+            _ffmpeg = (given, found, DateTime.Now);
+        return found;
     }
 
     /// <summary>All work of a volume: new files are measured first, then one file after the other is checked.</summary>
@@ -247,9 +252,13 @@ public sealed partial class Engine
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
-            if (player is not null)
-                Interlocked.Add(ref work.CheckBytes, player.BytesRead);
-            work.Player = null;
+            // Both at once: counted twice, the reads of this program would look like those of another for a long time.
+            lock (_gate)
+            {
+                if (player is not null)
+                    Interlocked.Add(ref work.CheckBytes, player.BytesRead);
+                work.Player = null;
+            }
         }
     }
 

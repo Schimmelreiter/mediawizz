@@ -17,23 +17,26 @@ public static class TagClient
     private const string Stream = "xdg.tags";
     private static readonly WindowsPlatform Platform = new();
 
+    /// <summary>More files than this in one go are a mistake rather than a wish.</summary>
+    private const int MostOutside = 20000;
+
     /// <summary>Video files besides those in the settings that may be tagged.</summary>
     public static readonly IReadOnlyList<string> VideoExtensions =
         new Settings().Extensions.Concat([".mpe", ".m1v", ".m2v", ".tp", ".trp", ".f4v", ".3g2", ".ogv", ".xvid", ".dv", ".mxf", ".qt"])
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-    private static List<string> FilesOf(IEnumerable<string> paths) =>
+    private static IEnumerable<string> FilesOf(IEnumerable<string> paths) =>
         paths.SelectMany(p => Directory.Exists(p)
                 ? Directory.EnumerateFiles(p, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
                     .Where(f => VideoExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
                 : File.Exists(p) ? [p] : [])
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
     public static List<string> Read(string file) => Tag.Split(Platform.ReadStream(file, Stream));
 
     /// <summary>Files outside the collection with their tags.</summary>
     public static Task<List<(string File, List<string> Tags)>> OutsideAsync(IReadOnlyList<string> paths) =>
-        Task.Run(() => FilesOf(paths).Select(f => (f, Read(f))).ToList());
+        Task.Run(() => FilesOf(paths).Take(MostOutside).Select(f => (f, Read(f))).ToList());
 
     /// <summary>Null and a message when the service does not answer or there is nothing to tag.</summary>
     public static async Task<(TagSelection? Selection, string? Error)> SelectAsync(IReadOnlyList<string> paths)
@@ -72,7 +75,7 @@ public static class TagClient
         string? error = null;
         await Task.Run(() =>
         {
-            foreach (var file in FilesOf(outside))
+            foreach (var file in FilesOf(outside).Take(MostOutside))
             {
                 try
                 {

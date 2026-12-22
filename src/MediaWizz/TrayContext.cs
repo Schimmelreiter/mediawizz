@@ -52,10 +52,22 @@ internal sealed class TrayContext : ApplicationContext
         Show(response?.Status);
     }
 
+    private bool _asking;
+
     private async Task Refresh()
     {
-        var response = await Pipe.AskAsync(new PipeRequest("status"), TimeSpan.FromSeconds(15));
-        Show(response?.Status);
+        if (_asking)
+            return; // a slow answer must not pile up questions
+        _asking = true;
+        try
+        {
+            var response = await Pipe.AskAsync(new PipeRequest("status"), TimeSpan.FromSeconds(15));
+            Show(response?.Status);
+        }
+        finally
+        {
+            _asking = false;
+        }
     }
 
     private void Show(ServiceStatus? status)

@@ -178,7 +178,11 @@ public sealed class TagEngineTests : IDisposable
         const string path = Root + @"\Drama\One\one.avi", stream = path + ":xdg.tags";
         _db.RecordSeen(path, _volume, 1, 5, 5);
         var file = _db.Find(path)!;
-        void Sync(bool emptyCounts, params string[] known) => _engine.SyncTags(_db, file, path, emptyCounts, known);
+        void Sync(bool emptyCounts, params string[] known)
+        {
+            _engine.SyncTags(_db, file, path, emptyCounts, known);
+            _engine.FinishTags(); // until then the stream is known to be out of date and is not asked
+        }
 
         Sync(false, "Zebra", "Tear-jerkers"); // nothing at the file: what the folder file remembers
         Assert.Equal(["Drama", "Zebra"], _db.TagsOf(file.Id));

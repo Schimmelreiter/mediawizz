@@ -54,7 +54,7 @@ public sealed partial class Database
             var before = DateTime.UtcNow.AddDays(-settings.VerifyAfterDays).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
             using var old = Command($"""
                 SELECT {Columns} FROM files
-                WHERE volume_id = $v AND retry_after <= $t AND state = 'measured' AND verified < $b AND crc_state = 'ok'
+                WHERE volume_id = $v AND state = 'measured' AND crc_state = 'ok' AND verified < $b AND retry_after <= $t
                 ORDER BY verified LIMIT 1
                 """, ("$v", volumeId), ("$t", Seconds()), ("$b", before));
             return ReadAll(old).FirstOrDefault() is { } due ? new CheckTask(due, false, true, false) : null;

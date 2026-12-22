@@ -26,6 +26,7 @@ public sealed partial class Engine
 
     private readonly Dictionary<string, Measuring> _measuring = new(StringComparer.OrdinalIgnoreCase);
     private volatile bool _stopping;
+    private readonly HashSet<string> _failedOnce = new(StringComparer.OrdinalIgnoreCase);
 
     private void StartMeasuring(Database db)
     {
@@ -75,6 +76,11 @@ public sealed partial class Engine
             work.Measurer.Dispose(); // ends a measurement in progress; a check notices _stopping itself
         foreach (var work in running)
             work.Thread?.Join(TimeSpan.FromSeconds(10));
+        List<Thread> walks;
+        lock (_gate)
+            walks = _walks.ToList();
+        foreach (var walk in walks)
+            walk.Join(TimeSpan.FromSeconds(10));
     }
 
     /// <summary>Hands the helpers' reads to the load check while they happen, so that they do not look like another program.</summary>
@@ -193,6 +199,15 @@ public sealed partial class Engine
                 db.Postpone(file, TimeSpan.FromHours(1)); // the volume went away: no verdict on the file
                 return;
             }
+            // The helper runs with the lowest priority and may simply not have got its turn. Only the second failure counts.
+            bool first;
+            lock (_failedOnce)
+                first = _failedOnce.Add(file.Path);
+            if (first)
+            {
+                db.Postpone(file, TimeSpan.FromHours(2));
+                return;
+            }
             _log.Warn($"{file.Path}: {e.Message}");
             report = new FileReport { Error = e.Message };
         }
@@ -201,6 +216,8 @@ public sealed partial class Engine
         report.Modified = FileReport.Stamp(file.ModifiedTicks);
         report.Measured = Database.Now();
         db.SetReport(file, report);
+        lock (_failedOnce)
+            _failedOnce.Remove(file.Path);
         SyncTags(db, file, physical, emptyCounts: false, known.GetValueOrDefault(info.Name)?.Tags);
     }
 

@@ -16,7 +16,7 @@
 
 namespace {
 
-constexpr DWORD kLongestStream = 64 * 1024;
+constexpr DWORD kLongestStream = 8 * 1024;
 const wchar_t* const kChained = L"SOFTWARE\\MediaWizz\\Explorer\\Chained";
 
 std::wstring StreamPath(const std::wstring& file) {
@@ -31,15 +31,15 @@ std::vector<std::wstring> ReadTags(const std::wstring& file) {
     const HANDLE stream = CreateFileW(StreamPath(file).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                       nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_NO_RECALL, nullptr);
     if (stream == INVALID_HANDLE_VALUE) return tags;
-    std::string raw(kLongestStream, '\0');
+    char raw[kLongestStream];  // on the stack: this runs for every file of a folder
     DWORD read = 0;
-    const BOOL ok = ReadFile(stream, &raw[0], kLongestStream, &read, nullptr);
+    const BOOL ok = ReadFile(stream, raw, kLongestStream, &read, nullptr);
     CloseHandle(stream);
     if (!ok || read == 0) return tags;
-    const int length = MultiByteToWideChar(CP_UTF8, 0, raw.data(), static_cast<int>(read), nullptr, 0);
+    const int length = MultiByteToWideChar(CP_UTF8, 0, raw, static_cast<int>(read), nullptr, 0);
     if (length <= 0) return tags;
     std::wstring text(length, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, raw.data(), static_cast<int>(read), &text[0], length);
+    MultiByteToWideChar(CP_UTF8, 0, raw, static_cast<int>(read), &text[0], length);
 
     size_t start = 0;
     while (start <= text.size()) {
@@ -127,19 +127,17 @@ public:
     // IPropertyStore
     IFACEMETHODIMP GetCount(DWORD* count) override {
         if (!count) return E_POINTER;
-        *count = 0;
         IPropertyStore* const other = Other();
-        if (other && FAILED(other->GetCount(count))) *count = 0;
-        if (!OtherHasTags(other, *count)) ++*count;
+        *count = m_otherCount + (m_otherHasTags ? 0 : 1);
+        (void)other;
         return S_OK;
     }
     IFACEMETHODIMP GetAt(DWORD index, PROPERTYKEY* key) override {
         if (!key) return E_POINTER;
         IPropertyStore* const other = Other();
-        DWORD count = 0;
-        if (other && FAILED(other->GetCount(&count))) count = 0;
+        const DWORD count = m_otherCount;
         if (index < count) return other->GetAt(index, key);
-        if (index > count || OtherHasTags(other, count)) return E_INVALIDARG;
+        if (index > count || m_otherHasTags) return E_INVALIDARG;
         *key = PKEY_Tags;
         return S_OK;
     }
@@ -183,6 +181,9 @@ private:
         if (!m_asked) {
             m_asked = true;
             m_other = CreateOther();
+            // Counted once: Explorer walks the list, and each question would cost a walk of its own.
+            if (m_other && FAILED(m_other->GetCount(&m_otherCount))) m_otherCount = 0;
+            m_otherHasTags = OtherHasTags(m_other, m_otherCount);
         }
         return m_other;
     }
@@ -235,6 +236,8 @@ private:
     std::vector<std::wstring> m_tags;
     bool m_asked = false;
     IPropertyStore* m_other = nullptr;
+    DWORD m_otherCount = 0;
+    bool m_otherHasTags = false;
 };
 
 }  // namespace

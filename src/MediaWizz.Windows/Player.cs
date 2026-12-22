@@ -197,7 +197,9 @@ internal static class Helpers
     /// <summary>Processor time of this program and all its helpers, past and present, in 100 ns.</summary>
     public static long ProcessorTime()
     {
-        var own = Process.GetCurrentProcess().TotalProcessorTime.Ticks;
+        long own;
+        using (var self = Process.GetCurrentProcess()) // asked every few seconds: a handle each time otherwise
+            own = self.TotalProcessorTime.Ticks;
         return QueryInformationJobObject(Job, JobObjectBasicAccountingInformation, out var info,
             Marshal.SizeOf<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), IntPtr.Zero)
             ? own + info.TotalUserTime + info.TotalKernelTime

@@ -337,6 +337,9 @@ public sealed class DatabaseTests : IDisposable
         Assert.NotNull(_db.LastBackup(backups));
         _db.AddEvent("test", A, "detail");
         Assert.Equal("test", _db.RecentEvents(5)[0].Kind);
+        Assert.Equal(0, _db.ForgetEvents(TimeSpan.FromDays(1)));
+        Assert.True(_db.ForgetEvents(TimeSpan.FromSeconds(-5)) > 0);
+        Assert.Empty(_db.RecentEvents(5));
     }
 
     [Fact]
