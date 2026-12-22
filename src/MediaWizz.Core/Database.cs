@@ -337,7 +337,7 @@ public sealed partial class Database : IDisposable
             using var cmd = Command("""
                 SELECT id, path, volume_id, file_ref, size, mtime, state, crc32, report IS NOT NULL FROM files
                 WHERE state = 'new' AND volume_id = $v AND retry_after <= $t
-                ORDER BY substr(coalesce(changed, first_seen), 1, 13) DESC, path LIMIT $n
+                ORDER BY coalesce(priority, 0) = 3 DESC, substr(coalesce(changed, first_seen), 1, 13) DESC, path LIMIT $n
                 """, ("$v", volumeId), ("$t", Seconds()), ("$n", count));
             return ReadAll(cmd);
         }

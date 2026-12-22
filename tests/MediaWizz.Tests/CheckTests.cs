@@ -165,7 +165,9 @@ public sealed class CheckEngineTests : IDisposable
         Assert.Equal(4, _db.RankFiles(p => p.Contains("Film")));
         Assert.Equal(0, _db.RankFiles(_ => true));
         _db.SetArrival(@"E:\P\C\Clips\3.avi");
+        Assert.False(_db.IsWantedByHand(_v));
         Assert.Equal(1, _db.RequestCheck(@"E:\P\D"));
+        Assert.True(_db.IsWantedByHand(_v));
         var order = new List<string>();
         while (_db.NextToCheck(_v, _all, true) is { } t)
         {

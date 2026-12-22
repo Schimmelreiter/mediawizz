@@ -38,7 +38,8 @@ public sealed partial class Engine
         while (!_stopping)
         {
             work.Checking = false;
-            MeasureVolume(db, volumeId, guid, work.Measurer);
+            if (!db.IsWantedByHand(volumeId))
+                MeasureVolume(db, volumeId, guid, work.Measurer);
             RankFiles(db);
             CheckSettings settings;
             lock (_gate)

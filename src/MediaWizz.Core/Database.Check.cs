@@ -74,6 +74,14 @@ public sealed partial class Database
         }
     }
 
+    /// <summary>True when a measured file on this volume waits for a check asked for by hand.</summary>
+    public bool IsWantedByHand(long volumeId)
+    {
+        lock (_gate)
+            return Scalar("SELECT 1 FROM files WHERE volume_id = $v AND priority = 3 AND retry_after <= $t AND state IN ('measured', 'verify') LIMIT 1",
+                ("$v", volumeId), ("$t", Seconds())) is not null;
+    }
+
     public long CountByHand() => Count("SELECT count(*) FROM files WHERE priority = 3 AND state <> 'deleted'");
 
     /// <summary>Stores the verdict on playing a file, unless the file changed meanwhile.</summary>

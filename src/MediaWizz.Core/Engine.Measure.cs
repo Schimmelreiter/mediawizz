@@ -141,8 +141,8 @@ public sealed partial class Engine
             }
             if (!WriteFolders(db, volumeId, guid))
                 return;
-            if (batch.Count == 0)
-                return;
+            if (batch.Count == 0 || db.IsWantedByHand(volumeId))
+                return; // somebody is waiting for a check
         }
     }
 
