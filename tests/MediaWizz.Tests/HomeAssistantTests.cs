@@ -74,7 +74,7 @@ public sealed class HomeAssistantTests : IDisposable
         Assert.Equal("homeassistant/device/mediawizz_media_pc/config", messages.Discovery);
         var parts = messages.DiscoveryOf(Status())["components"]!.AsObject();
         Assert.All(parts, p => Assert.NotNull(p.Value!["unique_id"]));
-        Assert.Contains("volume_volume_12_ab", parts.Select(p => p.Key));
+        Assert.Equal("sensor.mediawizz_volume_films", (string)parts["volume_12_ab"]!["default_entity_id"]!);
         Assert.Equal("mediawizz/media_pc/command", (string)parts["paused"]!["command_topic"]!);
 
         var deaf = new HomeMessages(new HomeAssistantSettings { Commands = false }, "Media-PC").DiscoveryOf(Status());

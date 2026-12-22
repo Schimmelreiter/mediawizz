@@ -131,7 +131,11 @@ public sealed class HomeMessages
         return word.Length > 0 ? word : "pc";
     }
 
-    private static string VolumeKey(VolumeStatus volume) => Word(volume.Id ?? volume.Mount);
+    private static string VolumeKey(VolumeStatus volume)
+    {
+        var word = Word(volume.Id ?? volume.Mount);
+        return word.StartsWith("volume_", StringComparison.Ordinal) ? word : "volume_" + word;
+    }
 
     /// <summary>File names stay out on purpose: Home Assistant keeps a history of every state.</summary>
     public static JsonObject StateOf(ServiceStatus s)
@@ -194,8 +198,12 @@ public sealed class HomeMessages
         Number("to_check_tb", "mdi:harddisk", "TB");
         Number("problems", "mdi:alert-circle-outline");
         foreach (var v in s.Volumes)
-            Add("sensor", "volume_" + VolumeKey(v), Text.Get("ha.volume", v.Name), "mdi:harddisk")["value_template"] =
-                $"{{{{ value_json.volumes['{VolumeKey(v)}'] | default('') }}}}";
+        {
+            var part = Add("sensor", VolumeKey(v), Text.Get("ha.volume", v.Name), "mdi:harddisk");
+            part["value_template"] = $"{{{{ value_json.volumes['{VolumeKey(v)}'] | default('') }}}}";
+            // The long volume ID identifies it, the readable name is for people.
+            part["default_entity_id"] = $"sensor.mediawizz_volume_{Word(v.Name)}";
+        }
 
         var found = Add("event", "event", Text.Get("ha.event"), "mdi:file-alert-outline");
         found["state_topic"] = Event;
