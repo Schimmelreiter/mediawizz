@@ -75,10 +75,15 @@ public sealed class WindowsPlatform : IPlatform
     {
         try
         {
-            var info = new DirectoryInfo(path);
-            if (!info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            if (!new DirectoryInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint))
                 return null;
-            return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+            var link = new DirectoryInfo(path).ResolveLinkTarget(returnFinalTarget: false)?.FullName;
+            using var handle = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+            // The enclosure may be off; then the junction's own target has to do.
+            return handle.IsInvalid
+                ? link
+                : RealPath(handle, _ => Call(b => GetVolumePathNameW(link ?? path, b, b.Length))) ?? link;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

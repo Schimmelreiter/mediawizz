@@ -121,7 +121,9 @@ internal static class Program
 
         using (var run = Registry.LocalMachine.CreateSubKey(RunKey))
             run.SetValue("MediaWizz", $"\"{exe}\" tray");
-        Process.Start(new ProcessStartInfo(exe, "tray") { UseShellExecute = true });
+        // Over SSH there is no desktop; the tray then starts at the next sign-in.
+        if (Process.GetCurrentProcess().SessionId != 0)
+            Process.Start(new ProcessStartInfo(exe, "tray") { UseShellExecute = true });
         return Print(Text.Get("cli.installed", dataDirectory));
     }
 

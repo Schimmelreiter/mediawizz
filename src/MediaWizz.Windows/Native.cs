@@ -82,7 +82,8 @@ internal static class Native
         public ushort[] StorageManagerName;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    // The FILETIME members are only 4-byte aligned.
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
     public struct BY_HANDLE_FILE_INFORMATION
     {
         public uint FileAttributes;
@@ -163,6 +164,22 @@ internal static class Native
         if (path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
             return @"\\" + path[8..];
         return path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+    }
+
+    /// <summary>
+    /// Real path behind a handle. Volumes mounted in a folder may have no DOS
+    /// name; their GUID path is then put below the mount point.
+    /// </summary>
+    public static string? RealPath(SafeFileHandle handle, Func<string, string?> mountOfGuid)
+    {
+        if (FinalPath(handle) is { } dos)
+            return dos;
+        if (FinalPath(handle, VOLUME_NAME_GUID) is not { } path)
+            return null;
+        var end = path.IndexOf('}');
+        if (end < 0 || mountOfGuid(path[..(end + 1)] + "\\") is not { } mount)
+            return null;
+        return Path.Combine(mount, path[(end + 1)..].TrimStart('\\'));
     }
 
     public static string? Call(Func<char[], bool> call)

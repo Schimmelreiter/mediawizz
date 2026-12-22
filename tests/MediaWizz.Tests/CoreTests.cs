@@ -33,6 +33,21 @@ public class LibraryPathsTests
     }
 
     [Fact]
+    public void Second_views_and_excluded_targets_are_dropped()
+    {
+        var links = LibraryPaths.Distinct(
+        [
+            new(@"E:\P", @"E:\P"),
+            new(@"E:\P\Filme\A", @"C:\mnt\1\A\Filme"),
+            new(@"E:\P\Filme\Sites", @"C:\mnt\2\Sites"),
+            new(@"E:\P\Filme\Tarnung", @"C:\mnt\1\Private\Filme"),
+            new(@"E:\P\Genres\A", @"C:\mnt\1\A"),
+            new(@"E:\P\Genres\Sites", @"C:\mnt\2\Sites"),
+        ], ["Private"]);
+        Assert.Equal([@"E:\P", @"E:\P\Genres\A", @"E:\P\Genres\Sites"], links.Select(l => l.Logical).Order());
+    }
+
+    [Fact]
     public void Excluded_folder_names_anywhere()
     {
         var paths = Sample();
@@ -323,6 +338,10 @@ public sealed class DatabaseTests : IDisposable
         Assert.NotNull(_db.Find(@"E:\Media\Videos\Drama\Neu\a.avi"));
         engine.Apply(_db, _v1, new Change(ChangeKind.Deleted, @"G:\Videos\Drama\Neu\a.avi", null, 11, false), "v1");
         Assert.Equal("deleted", _db.Find(@"E:\Media\Videos\Drama\Neu\a.avi")!.State);
+        // Folder gone as well: only the file ID is known.
+        _db.RecordSeen(@"E:\Media\Videos\Drama\Weg\d.avi", _v1, 21, 5, 5);
+        engine.Apply(_db, _v1, new Change(ChangeKind.Deleted, null, null, 21, false), "v1");
+        Assert.Equal("deleted", _db.Find(@"E:\Media\Videos\Drama\Weg\d.avi")!.State);
         // Not media, excluded, outside the roots: ignored.
         engine.Apply(_db, _v1, new Change(ChangeKind.Deleted, @"G:\Videos\Drama\x.nfo", null, 1, false), "v1");
         engine.Apply(_db, _v1, new Change(ChangeKind.Deleted, @"G:\Other\x.avi", null, 1, false), "v1");

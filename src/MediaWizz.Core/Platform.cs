@@ -16,17 +16,18 @@ public enum ChangeKind
     Renamed,
 }
 
-/// <summary>One entry of a volume's change journal, already folded per file.</summary>
-public sealed record Change(ChangeKind Kind, string PhysicalPath, string? OldPhysicalPath, long FileReference, bool IsDirectory);
+/// <summary>
+/// One entry of a volume's change journal, already folded per file. The path is
+/// null for a deletion whose folder is gone too; the file ID identifies the file.
+/// </summary>
+public sealed record Change(ChangeKind Kind, string? PhysicalPath, string? OldPhysicalPath, long FileReference, bool IsDirectory);
 
 /// <summary>
 /// What the journal reported since the stored position. <paramref name="Lost"/>
 /// means the journal was recreated or has overwritten entries MediaWizz has not
-/// read yet, so the volume needs a full walk. <paramref name="Unresolved"/>
-/// counts entries whose folder no longer exists (a deleted folder); those are
-/// caught by a walk as well.
+/// read yet, so the volume needs a full walk.
 /// </summary>
-public sealed record JournalBatch(long JournalId, long NextUsn, IReadOnlyList<Change> Changes, bool Lost, int Unresolved);
+public sealed record JournalBatch(long JournalId, long NextUsn, IReadOnlyList<Change> Changes, bool Lost);
 
 /// <summary>The parts of Windows MediaWizz needs. A fake implements it in the tests.</summary>
 public interface IPlatform

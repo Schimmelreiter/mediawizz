@@ -15,6 +15,9 @@ public sealed class Engine
     private static readonly TimeSpan JournalInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RootsInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan BackupInterval = TimeSpan.FromHours(24);
+    private static readonly TimeSpan WalkRetry = TimeSpan.FromMinutes(15);
+    private const long FolderCost = 64 * 1024;
+    private const long EntryCost = 4 * 1024;
 
     private readonly IPlatform _platform;
     private readonly string _dataDirectory;
@@ -30,6 +33,7 @@ public sealed class Engine
     private readonly HashSet<string> _needsWalk = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _walking = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _volumeIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _lastWalk = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _lastJournal = DateTime.MinValue;
     private DateTime _lastRoots = DateTime.MinValue;
     private bool _rootsChanged = true;
@@ -127,19 +131,38 @@ public sealed class Engine
             _volumes.ToDictionary(v => v.Guid,
                 v => new VolumeLoad(v.Online, v.Online ? _platform.ReadBytesPerSecond(v) : 0, _meter.TakeRate(v.Guid, now)),
                 StringComparer.OrdinalIgnoreCase));
+        IReadOnlyList<VolumeDecision> before;
         lock (_gate)
+        {
+            before = _decisions;
             _decisions = _governor.Decide(sample);
+        }
+        foreach (var d in _decisions)
+        {
+            if (before.FirstOrDefault(b => b.Volume == d.Volume)?.Reason != d.Reason)
+                _log.Info($"{_volumes.FirstOrDefault(v => v.Guid == d.Volume)?.Label}: {(d.MayWork ? Text.Get("state.ready") : LoadGovernor.Describe(d))}");
+        }
 
         if (now - _lastJournal >= JournalInterval)
         {
             _lastJournal = now;
             foreach (var volume in _volumes.Where(v => MayWork(v.Guid)))
-                ReadJournal(db, volume);
+            {
+                try
+                {
+                    ReadJournal(db, volume);
+                }
+                catch (Exception e)
+                {
+                    _log.Error($"journal of {volume.Mount}", e); // the other volumes go on
+                }
+            }
         }
 
         List<string> pending;
         lock (_gate)
-            pending = _needsWalk.Where(g => !_walking.Contains(g)).ToList();
+            pending = _needsWalk.Where(g => !_walking.Contains(g)
+                && now - _lastWalk.GetValueOrDefault(g) >= WalkRetry).ToList();
         foreach (var guid in pending)
         {
             if (MayWork(guid))
@@ -180,7 +203,7 @@ public sealed class Engine
             settings = _settings;
             _rootsChanged = false;
         }
-        var links = _platform.ResolveRoots(settings.Roots, settings.Exclude);
+        var links = LibraryPaths.Distinct(_platform.ResolveRoots(settings.Roots, settings.Exclude), settings.Exclude);
         var paths = new LibraryPaths(settings.Exclude);
         foreach (var link in links)
             paths.Add(link.Logical, link.Physical);
@@ -237,11 +260,6 @@ public sealed class Engine
         foreach (var change in batch.Changes)
             Apply(db, id, change, volume.Guid);
         db.SetJournalPosition(id, batch.JournalId, batch.NextUsn);
-        if (batch.Unresolved > 0)
-        {
-            _log.Info($"{batch.Unresolved} journal entries on {volume.Mount} point into deleted folders, walking the volume");
-            NeedsWalk(volume.Guid);
-        }
     }
 
     /// <summary>Applies one journal entry to the database. Public for the tests.</summary>
@@ -254,6 +272,16 @@ public sealed class Engine
             paths = _paths;
             settings = _settings;
         }
+        // The file ID finds the record even when folders above it were renamed or deleted meanwhile.
+        var known = change.IsDirectory ? null : db.FindByReference(volumeId, change.FileReference);
+        if (change.Kind == ChangeKind.Deleted)
+        {
+            if (known is not null)
+                db.MarkDeleted(known.Path, volumeId, change.FileReference);
+            return;
+        }
+        if (change.PhysicalPath is null)
+            return;
         var logical = paths.ToLogical(change.PhysicalPath);
         var oldLogical = change.OldPhysicalPath is null ? null : paths.ToLogical(change.OldPhysicalPath);
         bool Wanted(string? p) => p is not null && !paths.IsExcluded(p) && (change.IsDirectory || settings.IsMediaFile(p));
@@ -261,34 +289,23 @@ public sealed class Engine
         switch (change.Kind)
         {
             case ChangeKind.Renamed when change.IsDirectory:
-                if (oldLogical is not null && logical is not null)
-                    db.Rename(oldLogical, logical, folder: true);
-                else if (logical is not null)
-                    NeedsWalk(volumeGuid); // a folder came in from outside the roots
+                if (logical is null && oldLogical is null)
+                    break;
+                if (oldLogical is null || logical is null || db.Rename(oldLogical, logical, folder: true) == 0)
+                    NeedsWalk(volumeGuid); // came in, went out, or several folders were renamed at once
                 break;
 
-            case ChangeKind.Renamed:
-                if (Wanted(oldLogical) && Wanted(logical))
+            case ChangeKind.Renamed or ChangeKind.Created or ChangeKind.Modified when !change.IsDirectory:
+                if (Wanted(logical))
                 {
-                    db.Rename(oldLogical!, logical!, folder: false);
+                    if (known is not null && !LibraryPaths.Same(known.Path, logical!))
+                        db.Rename(known.Path, logical!, folder: false);
                     See(db, volumeId, logical!, change.PhysicalPath);
                 }
-                else if (Wanted(oldLogical))
+                else if (known is not null)
                 {
-                    db.MarkDeleted(oldLogical!, volumeId, change.FileReference);
+                    db.MarkDeleted(known.Path, volumeId, change.FileReference); // moved out of the collection
                 }
-                else if (Wanted(logical))
-                {
-                    See(db, volumeId, logical!, change.PhysicalPath);
-                }
-                break;
-
-            case ChangeKind.Created or ChangeKind.Modified when !change.IsDirectory && Wanted(logical):
-                See(db, volumeId, logical!, change.PhysicalPath);
-                break;
-
-            case ChangeKind.Deleted when !change.IsDirectory && Wanted(logical):
-                db.MarkDeleted(logical!, volumeId, change.FileReference);
                 break;
         }
     }
@@ -318,6 +335,7 @@ public sealed class Engine
         {
             _walking.Add(guid);
             _needsWalk.Remove(guid);
+            _lastWalk[guid] = DateTime.Now;
         }
 
         LibraryPaths paths;
@@ -333,12 +351,14 @@ public sealed class Engine
         new Thread(() =>
         {
             using var background = _platform.BackgroundMode();
-            var position = _platform.ReadJournal(volume, null, null);
+            JournalBatch? position = null;
+            var first = db.GetJournalPosition(volumeId).NextUsn is null;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var complete = true;
             _log.Info($"walking {volume.Mount} ({string.Join(", ", links.Select(l => l.Logical))})");
             try
             {
+                position = _platform.ReadJournal(volume, null, null);
                 foreach (var (logical, physical) in links)
                 {
                     var folders = new Stack<string>([physical]);
@@ -348,13 +368,12 @@ public sealed class Engine
                         {
                             if (!_volumes.Any(v => v.Guid == guid && v.Online))
                             {
-                                complete = false;
-                                return;
+                                throw new IOException("volume went offline");
                             }
                             Thread.Sleep(Tick);
                         }
                         var folder = folders.Pop();
-                        IEnumerable<FileSystemInfo> entries;
+                        List<FileSystemInfo> entries;
                         try
                         {
                             entries = new DirectoryInfo(folder).EnumerateFileSystemInfos("*", new EnumerationOptions
@@ -382,9 +401,12 @@ public sealed class Engine
                             else if (entry is FileInfo file && settings.IsMediaFile(file.Name) && !paths.IsExcluded(entryLogical))
                             {
                                 seen.Add(entryLogical);
-                                db.RecordSeen(entryLogical, volumeId, _platform.FileReference(file.FullName), file.Length, file.LastWriteTimeUtc.Ticks);
+                                db.RecordSeen(entryLogical, volumeId, _platform.FileReference(file.FullName), file.Length, file.LastWriteTimeUtc.Ticks, logNew: !first);
                             }
                         }
+                        // An estimate for the folder and file records just read, so that the
+                        // load check does not take the walk for another program.
+                        _meter.Add(guid, FolderCost + entries.Count * EntryCost);
                     }
                 }
             }
@@ -393,9 +415,9 @@ public sealed class Engine
                 complete = false;
                 _log.Error($"walk of {volume.Mount}", e);
             }
-            finally
+            try
             {
-                if (complete)
+                if (complete && position is not null)
                 {
                     var gone = 0;
                     foreach (var (logical, _) in links)
@@ -409,6 +431,14 @@ public sealed class Engine
                     db.SetJournalPosition(volumeId, position.JournalId, position.NextUsn);
                     _log.Info($"walk of {volume.Mount} done: {seen.Count:N0} files, {gone:N0} gone");
                 }
+            }
+            catch (Exception e)
+            {
+                complete = false;
+                _log.Error($"end of the walk of {volume.Mount}", e);
+            }
+            finally
+            {
                 lock (_gate)
                 {
                     if (!complete)
@@ -463,12 +493,13 @@ public sealed class Engine
             var volumes = _volumes.Select(v =>
             {
                 var d = _decisions.FirstOrDefault(x => x.Volume == v.Guid) ?? new VolumeDecision(v.Guid, PauseReason.Offline, 0);
-                var text = _walking.Contains(v.Guid) && d.MayWork ? Text.Get("state.running") : LoadGovernor.Describe(d);
+                var text = !d.MayWork ? LoadGovernor.Describe(d)
+                    : Text.Get(_walking.Contains(v.Guid) ? "state.walking" : "state.ready");
                 return new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text);
             }).ToList();
             var waiting = db?.CountWaiting() ?? 0;
             var state = _governor.UserPaused ? "paused"
-                : _walking.Count > 0 || waiting > 0 ? "running"
+                : _walking.Count > 0 ? "running"
                 : "idle";
             return new ServiceStatus(
                 Version,

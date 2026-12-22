@@ -36,7 +36,9 @@ public static class Text
     private static readonly Dictionary<string, string> English = new()
     {
         ["state.running"] = "Working",
-        ["state.idle"] = "Nothing to do",
+        ["state.idle"] = "Watching",
+        ["state.ready"] = "ready",
+        ["state.walking"] = "listing files",
         ["state.paused"] = "Paused",
         ["state.offline"] = "Service not running",
         ["reason.user"] = "paused by hand",
@@ -122,7 +124,9 @@ public static class Text
     private static readonly Dictionary<string, string> German = new()
     {
         ["state.running"] = "Arbeitet",
-        ["state.idle"] = "Nichts zu tun",
+        ["state.idle"] = "Überwacht",
+        ["state.ready"] = "bereit",
+        ["state.walking"] = "erfasst Dateien",
         ["state.paused"] = "Pausiert",
         ["state.offline"] = "Dienst läuft nicht",
         ["reason.user"] = "von Hand angehalten",

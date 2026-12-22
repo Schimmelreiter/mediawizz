@@ -135,7 +135,7 @@ public sealed class Database : IDisposable
     /// another volume means the folder was moved to another RAID: the CRC has to
     /// be verified again. A different size or time means the file was edited.
     /// </summary>
-    public SeenResult RecordSeen(string path, long volumeId, long? fileReference, long size, long modifiedTicks)
+    public SeenResult RecordSeen(string path, long volumeId, long? fileReference, long size, long modifiedTicks, bool logNew = true)
     {
         lock (_gate)
         {
@@ -147,7 +147,8 @@ public sealed class Database : IDisposable
                     INSERT INTO files(path, volume_id, file_ref, size, mtime, state, first_seen)
                     VALUES($p, $v, $r, $s, $m, 'new', $t)
                     """, ("$p", path), ("$v", volumeId), ("$r", fileReference), ("$s", size), ("$m", modifiedTicks), ("$t", now));
-                AddEventLocked("new", path, null);
+                if (logNew)
+                    AddEventLocked("new", path, null);
                 return SeenResult.New;
             }
 

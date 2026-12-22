@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Text;
 using Microsoft.Win32.SafeHandles;
 using static MediaWizz.Windows.Native;
 
@@ -29,14 +28,13 @@ internal static class UsnJournal
         var data = Query(handle);
         var current = (long)data.UsnJournalID;
         if (journalId is null || nextUsn is null)
-            return new JournalBatch(current, data.NextUsn, [], false, 0);
+            return new JournalBatch(current, data.NextUsn, [], false);
         if (journalId != current || nextUsn < data.FirstUsn || nextUsn > data.NextUsn)
-            return new JournalBatch(current, data.NextUsn, [], true, 0);
+            return new JournalBatch(current, data.NextUsn, [], true);
 
         var changes = new List<Change>();
         var pending = new Dictionary<long, (uint Reasons, string? OldPath)>();
         var paths = new PathCache(handle, volume);
-        var unresolved = 0;
         var position = nextUsn.Value;
         var records = 0;
         var buffer = Marshal.AllocHGlobal(BufferSize);
@@ -56,7 +54,7 @@ internal static class UsnJournal
                 {
                     var error = Marshal.GetLastWin32Error();
                     if (error is ERROR_JOURNAL_ENTRY_DELETED or ERROR_JOURNAL_NOT_ACTIVE or ERROR_JOURNAL_DELETE_IN_PROGRESS)
-                        return new JournalBatch(current, Query(handle).NextUsn, [], true, 0);
+                        return new JournalBatch(current, Query(handle).NextUsn, [], true);
                     if (error == ERROR_HANDLE_EOF)
                         break;
                     throw new Win32Exception(error, $"read journal of {volume.Mount}");
@@ -73,7 +71,7 @@ internal static class UsnJournal
                     var record = Parse(buffer + offset);
                     offset += record.Length;
                     records++;
-                    Fold(record, pending, paths, changes, ref unresolved);
+                    Fold(record, pending, paths, changes);
                 }
                 if (next == position)
                     break;
@@ -85,7 +83,7 @@ internal static class UsnJournal
             Marshal.FreeHGlobal(buffer);
             Marshal.FreeHGlobal(input);
         }
-        return new JournalBatch(current, position, changes, false, unresolved);
+        return new JournalBatch(current, position, changes, false);
     }
 
     /// <summary>Current journal; creates one (64 MB) if the volume has none.</summary>
@@ -153,7 +151,7 @@ internal static class UsnJournal
     }
 
     private static void Fold(Record r, Dictionary<long, (uint Reasons, string? OldPath)> pending, PathCache paths,
-        List<Change> changes, ref int unresolved)
+        List<Change> changes)
     {
         var (reasons, oldPath) = pending.GetValueOrDefault(r.File);
         reasons |= r.Reason;
@@ -161,7 +159,7 @@ internal static class UsnJournal
         {
             oldPath = paths.Child(r.Parent, r.Name);
             if (r.Directory)
-                paths.Forget(r.File);
+                paths.Forget(); // every path below the renamed folder
         }
         if ((r.Reason & USN_REASON_CLOSE) == 0)
         {
@@ -176,18 +174,16 @@ internal static class UsnJournal
             return; // a temporary file
 
         var path = paths.Child(r.Parent, r.Name);
-        if (path is null)
-        {
-            unresolved++;
-            return;
-        }
+        // The folder may be gone as well (a deleted folder): the file ID still tells which file it was.
         if (deleted)
             changes.Add(new Change(ChangeKind.Deleted, path, null, r.File, r.Directory));
-        else if ((reasons & USN_REASON_RENAME_NEW_NAME) != 0 && oldPath is not null && !created)
+        else if (path is null)
+            return; // deleted later; that entry follows
+        else if ((reasons & USN_REASON_RENAME_NEW_NAME) != 0 && !created)
             changes.Add(new Change(ChangeKind.Renamed, path, oldPath, r.File, r.Directory));
         else if (created)
             changes.Add(new Change(ChangeKind.Created, path, null, r.File, r.Directory));
-        else if ((reasons & DataReasons) != 0 || (reasons & USN_REASON_RENAME_NEW_NAME) != 0)
+        else if ((reasons & DataReasons) != 0)
             changes.Add(new Change(ChangeKind.Modified, path, null, r.File, r.Directory));
     }
 
@@ -196,7 +192,7 @@ internal static class UsnJournal
     {
         private readonly Dictionary<long, string?> _folders = [];
 
-        public void Forget(long folder) => _folders.Clear();
+        public void Forget() => _folders.Clear();
 
         public string? Child(long parent, string name)
         {
@@ -217,18 +213,7 @@ internal static class UsnJournal
                 FileId = id,
             };
             using var handle = OpenFileById(volume, ref descriptor, FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, FILE_FLAG_BACKUP_SEMANTICS);
-            if (handle.IsInvalid)
-                return null;
-            if (FinalPath(handle) is { } dos)
-                return dos;
-            // A volume mounted in a folder without a drive letter: map its GUID path to the mount point.
-            var guidPath = FinalPath(handle, VOLUME_NAME_GUID);
-            var prefix = info.Guid.EndsWith('\\') ? info.Guid : info.Guid + "\\";
-            return guidPath is not null && guidPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                ? Path.Combine(info.Mount, guidPath[prefix.Length..])
-                : null;
+            return handle.IsInvalid ? null : RealPath(handle, _ => info.Mount);
         }
-
-        public override string ToString() => new StringBuilder(info.Mount).Append(" (").Append(_folders.Count).Append(" folders)").ToString();
     }
 }

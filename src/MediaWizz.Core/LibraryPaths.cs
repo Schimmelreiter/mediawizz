@@ -30,6 +30,29 @@ public sealed class LibraryPaths
         _links.Sort((a, b) => b.Physical.Length.CompareTo(a.Physical.Length));
     }
 
+    /// <summary>
+    /// Drops links that lead to a place another link already covers (a second
+    /// view such as Movies\Genre -> Genres\Genre\Movies), and links whose target
+    /// lies in an excluded folder, so that every file is known once.
+    /// </summary>
+    public static IReadOnlyList<RootLink> Distinct(IReadOnlyList<RootLink> links, IEnumerable<string> excludedNames)
+    {
+        var names = new LibraryPaths(excludedNames);
+        var kept = new List<RootLink>();
+        // Shortest target first: the widest link is kept. For the same target the
+        // one closest to it, i.e. the longest logical path, stays.
+        foreach (var link in links
+                     .Where(l => !names.IsExcludedFolder(l.Physical) && !names.IsExcludedFolder(l.Logical))
+                     .OrderBy(l => Trim(l.Physical).Length)
+                     .ThenByDescending(l => l.Logical.Length)
+                     .ThenBy(l => l.Logical, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!kept.Any(k => IsUnder(Trim(link.Physical), Trim(k.Physical))))
+                kept.Add(link);
+        }
+        return kept;
+    }
+
     /// <summary>Logical path for a physical one, or null when it lies outside every root.</summary>
     public string? ToLogical(string physicalPath)
     {
