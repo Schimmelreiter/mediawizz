@@ -1,0 +1,98 @@
+# MediaWizz
+
+*[English version](README.md)*
+
+MediaWizz kümmert sich unter Windows um eine große Videosammlung. Es läuft als Dienst im Hintergrund, führt über jede Mediendatei Buch und wird sie vermessen, prüfen und taggen, ohne jemanden beim Schauen zu stören.
+
+Geplant, in dieser Reihenfolge:
+
+1. **Grundgerüst** (diese Version): Dienst, Tray-Symbol, Kommandozeile, Datenbank, Änderungsjournal, Lastschutz, Einstellungsfenster
+2. **Vermessen**: technische Daten je Datei, Qualitätsbewertung, eine versteckte `.movie.yaml` pro Ordner
+3. **Prüfen**: Abspielbarkeit (vollständiges Dekodieren), CRC32 im NTFS-Stream, in `.sfv` und Datenbank, Alarm bei schleichenden Bitfehlern, Explorer-Rechtsklick
+4. **Home Assistant**: Status per MQTT oder Webhook, Befehle
+5. **Tags**: fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
+6. **Explorer-Spalte**: Tags als Spalte und in den Eigenschaften
+7. **Sichten**: Kontaktbögen und gezielte Vorschauen
+
+## Was es heute kann
+
+- Überwacht die gewählten Ordner. Junctions darunter werden verfolgt. So lassen sich Genres zwischen Laufwerken (RAID-Gehäusen) verschieben, ohne dass sich ihre Pfade ändern; die Datenbank führt jede Datei unter diesem logischen Pfad.
+- Erfährt von neuen, geänderten, umbenannten, verschobenen und gelöschten Dateien über das NTFS-Änderungsjournal des jeweiligen Laufwerks, statt zu suchen. Ein Laufwerk wird nur dann komplett durchgegangen, wenn es neu ist, sein Journal zurückgesetzt wurde oder Dateien samt Ordner verschwunden sind.
+- Eine Datei, die nach dem Verschieben auf einem anderen Laufwerk auftaucht, wird zur Nachprüfung vorgemerkt. Dateien auf einem nicht erreichbaren Laufwerk werden nie als gelöscht markiert.
+- **Lastschutz.** Leerlauf heißt freie Kapazität, nicht „niemand am Rechner“: Ein Laufwerk bleibt unberührt, solange andere Programme davon lesen (Receiver per SMB, Player, Kopien). Bei ausgelastetem Prozessor und in Ruhezeiten ruht alles, und weiter geht es erst nach einer ruhigen Phase. MediaWizz selbst läuft mit niedrigster Prozessor- und E/A-Priorität.
+- Sichert seine Datenbank täglich (die letzten 7 bleiben).
+
+## Einrichten
+
+Das Release-Zip in einen Ordner nach Wahl entpacken, z. B. `D:\Programme\MediaWizz`, dann in einer Eingabeaufforderung als Administrator:
+
+```
+mwz install
+mwz install --data E:\Data\MediaWizz
+```
+
+Mit der ersten Form liegen Datenbank, Einstellungen, Protokolle und Sicherungen in `C:\ProgramData\MediaWizz`, mit der zweiten anderswo. `install` richtet den Dienst ein (verzögerter automatischer Start, Neustart nach Absturz) und startet das Tray-Symbol bei jeder Anmeldung. `mwz uninstall` entfernt beides und lässt den Datenordner stehen.
+
+Danach im Tray-Symbol **Einstellungen…** öffnen und die zu überwachenden Ordner eintragen.
+
+## Einstellungen
+
+Alles, was eine bestimmte Sammlung betrifft, ist Einstellung und nicht Programmcode. Das Einstellungsfenster (Tray-Symbol → Einstellungen…) hat diese Seiten:
+
+- **Allgemein**: Sprache (wie Windows, Deutsch, Englisch), Datenordner
+- **Sammlung**: überwachte Ordner, überall auszulassende Ordnernamen, Endungen von Mediendateien
+- **Ordnerstruktur**: wie die Ordner unterhalb eines überwachten Ordners aufgebaut sind
+- **Lastschutz**: Prozessorgrenze, Lesegrenze für andere Programme, ruhige Phase, Ruhezeiten
+- **Tags**: der Tag-Wortschatz (kommt mit Teil 5)
+
+Die Einstellungsdatei `mediawizz.yaml` im Datenordner gehört dem Dienst; das Fenster bittet den Dienst ums Speichern. Von Hand bearbeiten geht, solange der Dienst gestoppt ist.
+
+### Ordnerstruktur
+
+Die Muster gelten relativ zu jedem überwachten Ordner und werden von oben nach unten probiert; das erste passende gilt. Platzhalter stehen in spitzen Klammern: `<Genre>`, `<Series>` und `<Movie>` haben eine Bedeutung, jeder andere Name (etwa `<Label>`) wird für spätere Regeln aufgehoben. Ein Ordnername darf Text und Platzhalter mischen.
+
+```yaml
+layouts:
+- pattern: <Genre> (<Label>)\<Movie>
+  kind: Movie
+  genre_as_tag: true
+- pattern: <Genre>\<Series>\<Movie>
+  kind: Movie
+  genre_as_tag: true
+  series_as_tag: true
+- pattern: <Genre>\<Movie>
+  kind: Movie
+  genre_as_tag: true
+part_folders:
+- CD?
+- VIDEO_TS
+```
+
+`kind` ist `Movie` (ein Film pro Ordner) oder `Clips` (ein Ordner mit losen Dateien). Ordner innerhalb eines Filmordners, die Teile davon enthalten (CD1, VIDEO_TS, BDMV …), stehen unter `part_folders`; sie gehören zum Film darüber. Im Einstellungsfenster lässt sich ein Ordner gegen die Muster ausprobieren.
+
+### Lastschutz
+
+```yaml
+load:
+  cpu_limit_percent: 60
+  foreign_read_limit_mb_per_second: 1
+  resume_after_seconds: 120
+  quiet_hours:
+  - 18:00-23:30
+```
+
+## Kommandozeile
+
+```
+mwz status      was der Dienst gerade tut, je Laufwerk
+mwz pause       alle Arbeiten anhalten
+mwz resume      fortsetzen
+mwz settings    Pfad der verwendeten Einstellungsdatei
+mwz version
+```
+
+Befehle und Optionen sind englisch. Die Meldungen erscheinen auf einem deutschen Windows auf Deutsch, sonst auf Englisch.
+
+## Bauen
+
+.NET-10-SDK. `dotnet build` baut alles (auch unter Linux, zur Kontrolle); `dotnet test tests/MediaWizz.Tests` führt die Tests aus. Jeder Push auf `main` wird auf GitHub gebaut; ein Tag `v*` veröffentlicht ein Release-Zip.

@@ -1,0 +1,337 @@
+using System.Runtime.Versioning;
+
+namespace MediaWizz.App;
+
+/// <summary>
+/// All settings in one window. The service owns the settings file: the window
+/// asks it for the current settings and hands the changed ones back.
+/// </summary>
+[SupportedOSPlatform("windows")]
+internal sealed class SettingsForm : Form
+{
+    private Settings _settings = new();
+    private string _dataDirectory = "";
+
+    private readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+    private readonly TextBox _dataDir = new() { ReadOnly = true, Dock = DockStyle.Fill };
+    private readonly ListBox _roots = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    private readonly TextBox _exclude = Lines();
+    private readonly TextBox _extensions = new() { Dock = DockStyle.Fill };
+    private readonly DataGridView _layouts = new()
+    {
+        Dock = DockStyle.Fill,
+        AllowUserToResizeRows = false,
+        RowHeadersWidth = 24,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+        SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+    };
+    private readonly TextBox _parts = Lines();
+    private readonly TextBox _testPath = new() { Dock = DockStyle.Fill };
+    private readonly Label _testResult = new() { AutoSize = true, Dock = DockStyle.Fill };
+    private readonly NumericUpDown _cpu = Number(5, 100);
+    private readonly NumericUpDown _reads = Number(0, 1000, 1);
+    private readonly NumericUpDown _resume = Number(0, 86400);
+    private readonly TextBox _quiet = Lines();
+    private readonly Label _message = new() { AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Color.Firebrick };
+
+    public SettingsForm()
+    {
+        Text = MediaWizz.Text.Get("settings.title");
+        StartPosition = FormStartPosition.CenterScreen;
+        MinimumSize = new Size(760, 560);
+        Size = new Size(900, 640);
+        Font = SystemFonts.MessageBoxFont ?? Font;
+
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        tabs.TabPages.Add(Page("settings.general", General()));
+        tabs.TabPages.Add(Page("settings.collection", Collection()));
+        tabs.TabPages.Add(Page("layout.tab", Layouts()));
+        tabs.TabPages.Add(Page("settings.load", LoadPage()));
+        tabs.TabPages.Add(Page("settings.tags", Tags()));
+
+        var save = new Button { Text = MediaWizz.Text.Get("settings.save"), AutoSize = true };
+        var cancel = new Button { Text = MediaWizz.Text.Get("settings.cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
+        save.Click += async (_, _) => await SaveAsync();
+        cancel.Click += (_, _) => Close();
+        AcceptButton = save;
+        CancelButton = cancel;
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(8) };
+        buttons.Controls.AddRange([cancel, save, _message]);
+
+        Controls.Add(tabs);
+        Controls.Add(buttons);
+        Load += async (_, _) => await LoadAsync();
+    }
+
+    // ---- pages ------------------------------------------------------------
+
+    private Control General()
+    {
+        _language.Items.AddRange([MediaWizz.Text.Get("settings.language.auto"), "Deutsch", "English"]);
+        var grid = Grid(2);
+        AddRow(grid, "settings.language", _language);
+        AddRow(grid, "settings.datadir", _dataDir);
+        return grid;
+    }
+
+    private Control Collection()
+    {
+        var grid = Grid(1);
+        grid.Controls.Add(Caption("settings.roots"));
+        var add = new Button { Text = MediaWizz.Text.Get("settings.add"), AutoSize = true };
+        var remove = new Button { Text = MediaWizz.Text.Get("settings.remove"), AutoSize = true };
+        add.Click += (_, _) =>
+        {
+            using var dialog = new FolderBrowserDialog { UseDescriptionForTitle = true, Description = MediaWizz.Text.Get("settings.roots") };
+            if (dialog.ShowDialog(this) == DialogResult.OK && !_roots.Items.Contains(dialog.SelectedPath))
+                _roots.Items.Add(dialog.SelectedPath);
+        };
+        remove.Click += (_, _) =>
+        {
+            if (_roots.SelectedItem is { } item)
+                _roots.Items.Remove(item);
+        };
+        var rootRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Height = 140 };
+        rootRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        rootRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var rootButtons = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true };
+        rootButtons.Controls.AddRange([add, remove]);
+        rootRow.Controls.Add(_roots, 0, 0);
+        rootRow.Controls.Add(rootButtons, 1, 0);
+        grid.Controls.Add(rootRow);
+        grid.Controls.Add(Caption("settings.exclude"));
+        grid.Controls.Add(_exclude);
+        grid.Controls.Add(Caption("settings.extensions"));
+        grid.Controls.Add(_extensions);
+        return grid;
+    }
+
+    private Control Layouts()
+    {
+        _layouts.Columns.Add(new DataGridViewTextBoxColumn { Name = "pattern", HeaderText = MediaWizz.Text.Get("layout.pattern"), FillWeight = 60 });
+        var kind = new DataGridViewComboBoxColumn
+        {
+            Name = "kind",
+            HeaderText = MediaWizz.Text.Get("layout.kind"),
+            FillWeight = 14,
+            DisplayMember = "Text",
+            ValueMember = "Value",
+            DataSource = Enum.GetValues<ContentKind>().Select(k => new { Value = k, Text = MediaWizz.Text.Get("kind." + k) }).ToList(),
+        };
+        _layouts.Columns.Add(kind);
+        _layouts.Columns.Add(new DataGridViewCheckBoxColumn { Name = "genre", HeaderText = MediaWizz.Text.Get("layout.genre"), FillWeight = 13 });
+        _layouts.Columns.Add(new DataGridViewCheckBoxColumn { Name = "series", HeaderText = MediaWizz.Text.Get("layout.series"), FillWeight = 13 });
+        _layouts.DataError += (_, e) => e.ThrowException = false;
+
+        var up = new Button { Text = MediaWizz.Text.Get("layout.up"), AutoSize = true };
+        var down = new Button { Text = MediaWizz.Text.Get("layout.down"), AutoSize = true };
+        up.Click += (_, _) => MoveRow(-1);
+        down.Click += (_, _) => MoveRow(1);
+
+        var grid = Grid(1);
+        grid.Controls.Add(new Label { Text = MediaWizz.Text.Get("layout.help"), AutoSize = true, MaximumSize = new Size(820, 0) });
+        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Height = 170 };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var moves = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true };
+        moves.Controls.AddRange([up, down]);
+        table.Controls.Add(_layouts, 0, 0);
+        table.Controls.Add(moves, 1, 0);
+        grid.Controls.Add(table);
+        grid.Controls.Add(Caption("layout.parts"));
+        _parts.Height = 80;
+        grid.Controls.Add(_parts);
+        grid.Controls.Add(Caption("layout.test"));
+        grid.Controls.Add(_testPath);
+        grid.Controls.Add(_testResult);
+        _testPath.TextChanged += (_, _) => TryLayout();
+        _layouts.CellValueChanged += (_, _) => TryLayout();
+        _parts.TextChanged += (_, _) => TryLayout();
+        return grid;
+    }
+
+    private Control LoadPage()
+    {
+        var grid = Grid(2);
+        AddRow(grid, "settings.cpu", _cpu);
+        AddRow(grid, "settings.reads", _reads);
+        AddRow(grid, "settings.resume", _resume);
+        grid.Controls.Add(Caption("settings.quiet"));
+        grid.SetColumnSpan(grid.Controls[^1], 2);
+        _quiet.Height = 100;
+        grid.Controls.Add(_quiet);
+        grid.SetColumnSpan(_quiet, 2);
+        return grid;
+    }
+
+    private static Control Tags()
+    {
+        var grid = Grid(1);
+        grid.Controls.Add(new Label { Text = MediaWizz.Text.Get("settings.tags.later"), AutoSize = true, MaximumSize = new Size(820, 0) });
+        return grid;
+    }
+
+    // ---- data -------------------------------------------------------------
+
+    private async Task LoadAsync()
+    {
+        var response = await Pipe.AskAsync(new PipeRequest("settings.get"), TimeSpan.FromSeconds(5));
+        var status = await Pipe.AskAsync(new PipeRequest("status"), TimeSpan.FromSeconds(5));
+        if (response?.Settings is null)
+        {
+            _message.Text = MediaWizz.Text.Get("settings.noservice");
+            AcceptButton = null;
+            return;
+        }
+        _settings = response.Settings;
+        _dataDirectory = status?.Status?.DataDirectory ?? "";
+        Fill();
+    }
+
+    private void Fill()
+    {
+        _language.SelectedIndex = _settings.Language switch { "de" => 1, "en" => 2, _ => 0 };
+        _dataDir.Text = _dataDirectory;
+        _roots.Items.Clear();
+        _roots.Items.AddRange(_settings.Roots.Cast<object>().ToArray());
+        _exclude.Lines = _settings.Exclude.ToArray();
+        _extensions.Text = string.Join(" ", _settings.Extensions);
+        _layouts.Rows.Clear();
+        foreach (var l in _settings.Layouts)
+            _layouts.Rows.Add(l.Pattern, l.Kind, l.GenreAsTag, l.SeriesAsTag);
+        _parts.Lines = _settings.PartFolders.ToArray();
+        _cpu.Value = Math.Clamp(_settings.Load.CpuLimitPercent, 5, 100);
+        _reads.Value = (decimal)Math.Clamp(_settings.Load.ForeignReadLimitMbPerSecond, 0, 1000);
+        _resume.Value = Math.Clamp(_settings.Load.ResumeAfterSeconds, 0, 86400);
+        _quiet.Lines = _settings.Load.QuietHours.ToArray();
+    }
+
+    private Settings Collect()
+    {
+        // A copy, so that a failed save leaves the loaded settings untouched.
+        var s = System.Text.Json.JsonSerializer.Deserialize<Settings>(
+            System.Text.Json.JsonSerializer.Serialize(_settings, Pipe.Json), Pipe.Json) ?? new Settings();
+        s.Language = _language.SelectedIndex switch { 1 => "de", 2 => "en", _ => "auto" };
+        s.Roots = _roots.Items.Cast<string>().ToList();
+        s.Exclude = _exclude.Lines.ToList();
+        s.Extensions = _extensions.Text.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries).ToList();
+        s.Layouts = CollectLayouts();
+        s.PartFolders = _parts.Lines.ToList();
+        s.Load.CpuLimitPercent = (int)_cpu.Value;
+        s.Load.ForeignReadLimitMbPerSecond = (double)_reads.Value;
+        s.Load.ResumeAfterSeconds = (int)_resume.Value;
+        s.Load.QuietHours = _quiet.Lines.ToList();
+        return s;
+    }
+
+    private List<Layout> CollectLayouts() =>
+        _layouts.Rows.Cast<DataGridViewRow>()
+            .Where(r => !r.IsNewRow && r.Cells["pattern"].Value is string p && p.Trim().Length > 0)
+            .Select(r => new Layout
+            {
+                Pattern = (r.Cells["pattern"].Value as string ?? "").Trim(),
+                Kind = r.Cells["kind"].Value is ContentKind k ? k : ContentKind.Movie,
+                GenreAsTag = r.Cells["genre"].Value is true,
+                SeriesAsTag = r.Cells["series"].Value is true,
+            })
+            .ToList();
+
+    private async Task SaveAsync()
+    {
+        var settings = Collect();
+        var problems = settings.Normalise();
+        if (problems.Count > 0)
+        {
+            _message.Text = MediaWizz.Text.Get("settings.invalid", string.Join("; ", problems));
+            return;
+        }
+        var response = await Pipe.AskAsync(new PipeRequest("settings.save", settings), TimeSpan.FromSeconds(10));
+        if (response is null)
+        {
+            _message.Text = MediaWizz.Text.Get("settings.noservice");
+            return;
+        }
+        if (!response.Ok)
+        {
+            _message.Text = MediaWizz.Text.Get("settings.invalid", response.Error ?? "");
+            return;
+        }
+        MediaWizz.Text.Use(settings.Language);
+        Close();
+    }
+
+    private void TryLayout()
+    {
+        var path = _testPath.Text.Trim();
+        if (path.Length == 0)
+        {
+            _testResult.Text = "";
+            return;
+        }
+        var layouts = CollectLayouts();
+        var invalid = layouts.Select(FolderLayout.Validate).OfType<string>().FirstOrDefault();
+        if (invalid is not null)
+        {
+            _testResult.Text = invalid;
+            return;
+        }
+        var match = new FolderLayout(layouts, _parts.Lines).Match(path);
+        if (match is null)
+        {
+            _testResult.Text = MediaWizz.Text.Get("layout.none");
+            return;
+        }
+        var values = string.Join(", ", match.Values.Select(v => $"<{v.Key}> = {v.Value}"));
+        if (match.PartFolder is not null)
+            values += $", part = {match.PartFolder}";
+        var tags = string.Join(", ", match.AutomaticTags());
+        if (tags.Length > 0)
+            values += $"; tags: {tags}";
+        _testResult.Text = MediaWizz.Text.Get("layout.match", match.Layout.Pattern, values);
+    }
+
+    private void MoveRow(int step)
+    {
+        if (_layouts.CurrentRow is not { IsNewRow: false } row)
+            return;
+        var index = row.Index;
+        var target = index + step;
+        if (target < 0 || target >= _layouts.Rows.Count - (_layouts.AllowUserToAddRows ? 1 : 0))
+            return;
+        _layouts.Rows.RemoveAt(index);
+        _layouts.Rows.Insert(target, row);
+        _layouts.CurrentCell = _layouts.Rows[target].Cells[0];
+    }
+
+    // ---- helpers ----------------------------------------------------------
+
+    private static TabPage Page(string key, Control content)
+    {
+        var page = new TabPage(MediaWizz.Text.Get(key)) { Padding = new Padding(10), AutoScroll = true };
+        page.Controls.Add(content);
+        return page;
+    }
+
+    private static TableLayoutPanel Grid(int columns)
+    {
+        var grid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = columns };
+        for (var i = 0; i < columns; i++)
+            grid.ColumnStyles.Add(new ColumnStyle(i == columns - 1 ? SizeType.Percent : SizeType.AutoSize, 100));
+        return grid;
+    }
+
+    private static void AddRow(TableLayoutPanel grid, string key, Control control)
+    {
+        grid.Controls.Add(Caption(key));
+        grid.Controls.Add(control);
+    }
+
+    private static Label Caption(string key) =>
+        new() { Text = MediaWizz.Text.Get(key), AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 8, 3, 3) };
+
+    private static TextBox Lines() =>
+        new() { Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Height = 90, AcceptsReturn = true };
+
+    private static NumericUpDown Number(int min, int max, int decimals = 0) =>
+        new() { Minimum = min, Maximum = max, DecimalPlaces = decimals, Width = 100, Increment = decimals > 0 ? 0.5m : 1 };
+}

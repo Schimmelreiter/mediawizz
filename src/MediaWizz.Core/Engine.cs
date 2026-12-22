@@ -1,0 +1,499 @@
+using System.Reflection;
+
+namespace MediaWizz;
+
+/// <summary>
+/// The service's work loop: keeps the list of files current from the volumes'
+/// change journals, walks a volume completely when its journal cannot be
+/// trusted, honours the load protection and answers tray and command line.
+/// Measuring and checking files come in later parts; here files only get
+/// recorded and marked as waiting.
+/// </summary>
+public sealed class Engine
+{
+    private static readonly TimeSpan Tick = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan JournalInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan RootsInterval = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan BackupInterval = TimeSpan.FromHours(24);
+
+    private readonly IPlatform _platform;
+    private readonly string _dataDirectory;
+    private readonly Log _log;
+    private readonly ReadMeter _meter = new();
+    private readonly Lock _gate = new();
+
+    private Settings _settings = new();
+    private LibraryPaths _paths = new([]);
+    private List<VolumeInfo> _volumes = [];
+    private IReadOnlyList<VolumeDecision> _decisions = [];
+    private readonly LoadGovernor _governor;
+    private readonly HashSet<string> _needsWalk = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _walking = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _volumeIds = new(StringComparer.OrdinalIgnoreCase);
+    private DateTime _lastJournal = DateTime.MinValue;
+    private DateTime _lastRoots = DateTime.MinValue;
+    private bool _rootsChanged = true;
+    private Database? _db;
+
+    public Engine(IPlatform platform, string dataDirectory, Log log)
+    {
+        _platform = platform;
+        _dataDirectory = dataDirectory;
+        _log = log;
+        _governor = new LoadGovernor(_settings.Load, []);
+    }
+
+    public static string Version =>
+        typeof(Engine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
+        ?? "0";
+
+    public string SettingsFile => DataLocation.SettingsFile(_dataDirectory);
+
+    public async Task RunAsync(CancellationToken stop)
+    {
+        Directory.CreateDirectory(_dataDirectory);
+        ApplySettings(LoadSettings());
+        using var db = new Database(DataLocation.DatabaseFile(_dataDirectory));
+        _db = db;
+        _log.Info($"MediaWizz {Version} started, data folder {_dataDirectory}");
+        db.AddEvent("service", null, $"started {Version}");
+
+        var pipe = Pipe.ServeAsync(_platform.CreatePipe, HandleAsync, e => _log.Error("pipe", e), stop);
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    Step(DateTime.Now);
+                }
+                catch (Exception e)
+                {
+                    _log.Error("work loop", e);
+                }
+                await Task.Delay(Tick, stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
+        finally
+        {
+            await pipe;
+            lock (_gate)
+                db.AddEvent("service", null, "stopped");
+            _db = null;
+            _log.Info("MediaWizz stopped");
+        }
+    }
+
+    private Settings LoadSettings()
+    {
+        try
+        {
+            var settings = Settings.LoadFrom(SettingsFile);
+            var problems = settings.Normalise();
+            if (problems.Count > 0)
+                _log.Warn(Text.Get("error.settings", SettingsFile, string.Join("; ", problems)));
+            if (!File.Exists(SettingsFile))
+                settings.SaveTo(SettingsFile);
+            return settings;
+        }
+        catch (Exception e)
+        {
+            _log.Error(Text.Get("error.settings", SettingsFile, e.Message));
+            return new Settings();
+        }
+    }
+
+    private void ApplySettings(Settings settings)
+    {
+        lock (_gate)
+        {
+            _settings = settings;
+            Text.Use(settings.Language);
+            _governor.Settings = settings.Load;
+            _governor.QuietHours = settings.QuietRanges();
+            _rootsChanged = true;
+        }
+    }
+
+    /// <summary>One round of the work loop. Public for the tests.</summary>
+    public void Step(DateTime now)
+    {
+        var db = _db ?? throw new InvalidOperationException("not running");
+
+        if (_rootsChanged || now - _lastRoots >= RootsInterval)
+            RefreshRoots(db, now);
+
+        var sample = new LoadSample(now, _platform.CpuPercent(),
+            _volumes.ToDictionary(v => v.Guid,
+                v => new VolumeLoad(v.Online, v.Online ? _platform.ReadBytesPerSecond(v) : 0, _meter.TakeRate(v.Guid, now)),
+                StringComparer.OrdinalIgnoreCase));
+        lock (_gate)
+            _decisions = _governor.Decide(sample);
+
+        if (now - _lastJournal >= JournalInterval)
+        {
+            _lastJournal = now;
+            foreach (var volume in _volumes.Where(v => MayWork(v.Guid)))
+                ReadJournal(db, volume);
+        }
+
+        List<string> pending;
+        lock (_gate)
+            pending = _needsWalk.Where(g => !_walking.Contains(g)).ToList();
+        foreach (var guid in pending)
+        {
+            if (MayWork(guid))
+                StartWalk(db, guid);
+        }
+
+        var backups = DataLocation.BackupDirectory(_dataDirectory);
+        if (db.LastBackup(backups) is not { } last || DateTime.Now - last >= BackupInterval)
+        {
+            var file = db.Backup(backups);
+            _log.Info($"database backup {file}");
+        }
+    }
+
+    private void NeedsWalk(string volumeGuid)
+    {
+        lock (_gate)
+            _needsWalk.Add(volumeGuid);
+    }
+
+    private bool MayWork(string volumeGuid)
+    {
+        lock (_gate)
+            return _decisions.FirstOrDefault(d => string.Equals(d.Volume, volumeGuid, StringComparison.OrdinalIgnoreCase))?.MayWork ?? false;
+    }
+
+    /// <summary>
+    /// Finds the junctions below the roots. A junction that points somewhere
+    /// else than before means the folder moved to another volume; the files are
+    /// then seen on the new volume and verified again.
+    /// </summary>
+    private void RefreshRoots(Database db, DateTime now)
+    {
+        _lastRoots = now;
+        Settings settings;
+        lock (_gate)
+        {
+            settings = _settings;
+            _rootsChanged = false;
+        }
+        var links = _platform.ResolveRoots(settings.Roots, settings.Exclude);
+        var paths = new LibraryPaths(settings.Exclude);
+        foreach (var link in links)
+            paths.Add(link.Logical, link.Physical);
+
+        var before = _paths.Links.ToDictionary(l => l.Logical, l => l.Physical, StringComparer.OrdinalIgnoreCase);
+        foreach (var link in links)
+        {
+            if (before.TryGetValue(link.Logical, out var old) && !LibraryPaths.Same(old, link.Physical))
+            {
+                _log.Info($"junction {link.Logical} now points to {link.Physical} (was {old})");
+                db.AddEvent("junction", link.Logical, $"{old} -> {link.Physical}");
+                if (_platform.VolumeGuidOf(link.Physical) is { } guid)
+                    NeedsWalk(guid);
+            }
+        }
+
+        var volumes = _platform.VolumesOf(links.Select(l => l.Physical)).ToList();
+        foreach (var volume in volumes)
+        {
+            var id = db.UpsertVolume(volume.Guid, volume.Label, volume.Mount, volume.Online);
+            _volumeIds[volume.Guid] = id;
+            if (volume.Online && db.GetJournalPosition(id).NextUsn is null)
+                NeedsWalk(volume.Guid);
+        }
+        lock (_gate)
+        {
+            _paths = paths;
+            _volumes = volumes;
+        }
+    }
+
+    private void ReadJournal(Database db, VolumeInfo volume)
+    {
+        lock (_gate)
+        {
+            if (_walking.Contains(volume.Guid))
+                return;
+        }
+        if (!_volumeIds.TryGetValue(volume.Guid, out var id))
+            return;
+        var (journalId, nextUsn) = db.GetJournalPosition(id);
+        if (nextUsn is null)
+            return;
+        JournalBatch batch;
+        using (_platform.BackgroundMode())
+            batch = _platform.ReadJournal(volume, journalId, nextUsn);
+        if (batch.Lost)
+        {
+            _log.Warn($"change journal of {volume.Mount} cannot be followed, walking the volume");
+            db.AddEvent("journal", volume.Mount, "lost, full walk");
+            NeedsWalk(volume.Guid);
+            return;
+        }
+        foreach (var change in batch.Changes)
+            Apply(db, id, change, volume.Guid);
+        db.SetJournalPosition(id, batch.JournalId, batch.NextUsn);
+        if (batch.Unresolved > 0)
+        {
+            _log.Info($"{batch.Unresolved} journal entries on {volume.Mount} point into deleted folders, walking the volume");
+            NeedsWalk(volume.Guid);
+        }
+    }
+
+    /// <summary>Applies one journal entry to the database. Public for the tests.</summary>
+    public void Apply(Database db, long volumeId, Change change, string volumeGuid)
+    {
+        LibraryPaths paths;
+        Settings settings;
+        lock (_gate)
+        {
+            paths = _paths;
+            settings = _settings;
+        }
+        var logical = paths.ToLogical(change.PhysicalPath);
+        var oldLogical = change.OldPhysicalPath is null ? null : paths.ToLogical(change.OldPhysicalPath);
+        bool Wanted(string? p) => p is not null && !paths.IsExcluded(p) && (change.IsDirectory || settings.IsMediaFile(p));
+
+        switch (change.Kind)
+        {
+            case ChangeKind.Renamed when change.IsDirectory:
+                if (oldLogical is not null && logical is not null)
+                    db.Rename(oldLogical, logical, folder: true);
+                else if (logical is not null)
+                    NeedsWalk(volumeGuid); // a folder came in from outside the roots
+                break;
+
+            case ChangeKind.Renamed:
+                if (Wanted(oldLogical) && Wanted(logical))
+                {
+                    db.Rename(oldLogical!, logical!, folder: false);
+                    See(db, volumeId, logical!, change.PhysicalPath);
+                }
+                else if (Wanted(oldLogical))
+                {
+                    db.MarkDeleted(oldLogical!, volumeId, change.FileReference);
+                }
+                else if (Wanted(logical))
+                {
+                    See(db, volumeId, logical!, change.PhysicalPath);
+                }
+                break;
+
+            case ChangeKind.Created or ChangeKind.Modified when !change.IsDirectory && Wanted(logical):
+                See(db, volumeId, logical!, change.PhysicalPath);
+                break;
+
+            case ChangeKind.Deleted when !change.IsDirectory && Wanted(logical):
+                db.MarkDeleted(logical!, volumeId, change.FileReference);
+                break;
+        }
+    }
+
+    private void See(Database db, long volumeId, string logical, string physical)
+    {
+        var info = new FileInfo(physical);
+        if (!info.Exists)
+            return;
+        db.RecordSeen(logical, volumeId, _platform.FileReference(physical), info.Length, info.LastWriteTimeUtc.Ticks);
+    }
+
+    /// <summary>
+    /// Walks every root folder that lies on this volume, records each media file
+    /// and marks the ones that are gone. The walk waits whenever the load
+    /// protection says no, and gives up without marking anything if the volume
+    /// goes away meanwhile.
+    /// </summary>
+    private void StartWalk(Database db, string guid)
+    {
+        if (!_volumeIds.TryGetValue(guid, out var volumeId))
+            return;
+        VolumeInfo? volume = _volumes.FirstOrDefault(v => v.Guid == guid);
+        if (volume is null)
+            return;
+        lock (_gate)
+        {
+            _walking.Add(guid);
+            _needsWalk.Remove(guid);
+        }
+
+        LibraryPaths paths;
+        Settings settings;
+        lock (_gate)
+        {
+            paths = _paths;
+            settings = _settings;
+        }
+        var links = paths.Links.Where(l => string.Equals(_platform.VolumeGuidOf(l.Physical), guid, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        // A thread of its own: the background mode (lowest I/O priority) belongs to a thread.
+        new Thread(() =>
+        {
+            using var background = _platform.BackgroundMode();
+            var position = _platform.ReadJournal(volume, null, null);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var complete = true;
+            _log.Info($"walking {volume.Mount} ({string.Join(", ", links.Select(l => l.Logical))})");
+            try
+            {
+                foreach (var (logical, physical) in links)
+                {
+                    var folders = new Stack<string>([physical]);
+                    while (folders.Count > 0)
+                    {
+                        while (!MayWork(guid))
+                        {
+                            if (!_volumes.Any(v => v.Guid == guid && v.Online))
+                            {
+                                complete = false;
+                                return;
+                            }
+                            Thread.Sleep(Tick);
+                        }
+                        var folder = folders.Pop();
+                        IEnumerable<FileSystemInfo> entries;
+                        try
+                        {
+                            entries = new DirectoryInfo(folder).EnumerateFileSystemInfos("*", new EnumerationOptions
+                            {
+                                AttributesToSkip = FileAttributes.ReparsePoint,
+                                IgnoreInaccessible = true,
+                                ReturnSpecialDirectories = false,
+                            }).ToList();
+                        }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                        {
+                            _log.Warn($"cannot read {folder}: {e.Message}");
+                            complete = false;
+                            continue;
+                        }
+                        foreach (var entry in entries)
+                        {
+                            var entryLogical = paths.ToLogical(entry.FullName);
+                            if (entryLogical is null || (entry is DirectoryInfo && paths.IsExcludedFolder(entryLogical)))
+                                continue;
+                            if (entry is DirectoryInfo)
+                            {
+                                folders.Push(entry.FullName);
+                            }
+                            else if (entry is FileInfo file && settings.IsMediaFile(file.Name) && !paths.IsExcluded(entryLogical))
+                            {
+                                seen.Add(entryLogical);
+                                db.RecordSeen(entryLogical, volumeId, _platform.FileReference(file.FullName), file.Length, file.LastWriteTimeUtc.Ticks);
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                complete = false;
+                _log.Error($"walk of {volume.Mount}", e);
+            }
+            finally
+            {
+                if (complete)
+                {
+                    var gone = 0;
+                    foreach (var (logical, _) in links)
+                    {
+                        foreach (var path in db.PathsUnder(logical, volumeId))
+                        {
+                            if (!seen.Contains(path) && db.MarkDeleted(path, volumeId, null))
+                                gone++;
+                        }
+                    }
+                    db.SetJournalPosition(volumeId, position.JournalId, position.NextUsn);
+                    _log.Info($"walk of {volume.Mount} done: {seen.Count:N0} files, {gone:N0} gone");
+                }
+                lock (_gate)
+                {
+                    if (!complete)
+                        _needsWalk.Add(guid);
+                    _walking.Remove(guid);
+                }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "walk " + volume.Mount,
+            Priority = ThreadPriority.Lowest,
+        }.Start();
+    }
+
+    private Task<PipeResponse> HandleAsync(PipeRequest request)
+    {
+        switch (request.Command)
+        {
+            case "status":
+                return Task.FromResult(new PipeResponse(true, Status: Status()));
+            case "pause":
+            case "resume":
+                lock (_gate)
+                    _governor.UserPaused = request.Command == "pause";
+                _db?.AddEvent(request.Command, null, null);
+                _log.Info(request.Command == "pause" ? "paused by hand" : "resumed by hand");
+                return Task.FromResult(new PipeResponse(true, Status: Status()));
+            case "settings.get":
+                lock (_gate)
+                    return Task.FromResult(new PipeResponse(true, Settings: _settings));
+            case "settings.save":
+                if (request.Settings is not { } settings)
+                    return Task.FromResult(new PipeResponse(false, "no settings"));
+                var problems = settings.Normalise();
+                if (problems.Count > 0)
+                    return Task.FromResult(new PipeResponse(false, string.Join("; ", problems)));
+                settings.SaveTo(SettingsFile);
+                ApplySettings(settings);
+                _log.Info("settings saved");
+                return Task.FromResult(new PipeResponse(true, Settings: settings));
+            default:
+                return Task.FromResult(new PipeResponse(false, $"unknown command '{request.Command}'"));
+        }
+    }
+
+    public ServiceStatus Status()
+    {
+        lock (_gate)
+        {
+            var db = _db;
+            var volumes = _volumes.Select(v =>
+            {
+                var d = _decisions.FirstOrDefault(x => x.Volume == v.Guid) ?? new VolumeDecision(v.Guid, PauseReason.Offline, 0);
+                var text = _walking.Contains(v.Guid) && d.MayWork ? Text.Get("state.running") : LoadGovernor.Describe(d);
+                return new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text);
+            }).ToList();
+            var waiting = db?.CountWaiting() ?? 0;
+            var state = _governor.UserPaused ? "paused"
+                : _walking.Count > 0 || waiting > 0 ? "running"
+                : "idle";
+            return new ServiceStatus(
+                Version,
+                state,
+                Text.Get("state." + state),
+                _governor.UserPaused,
+                db?.CountFiles() ?? 0,
+                waiting,
+                _dataDirectory,
+                SettingsFile,
+                volumes,
+                db?.RecentEvents(10).Select(e => $"{e.Time} {e.Kind} {e.Path} {e.Detail}".TrimEnd()).ToList() ?? []);
+        }
+    }
+
+    /// <summary>For tests: runs with an open database without the loop.</summary>
+    internal void Attach(Database db, Settings settings)
+    {
+        _db = db;
+        ApplySettings(settings);
+    }
+
+    internal void AttachPaths(LibraryPaths paths)
+    {
+        lock (_gate)
+            _paths = paths;
+    }
+}

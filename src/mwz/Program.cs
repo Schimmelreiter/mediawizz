@@ -1,0 +1,156 @@
+using System.Diagnostics;
+using System.Runtime.Versioning;
+using System.Security.Principal;
+using MediaWizz.Windows;
+using Microsoft.Win32;
+
+namespace MediaWizz.Cli;
+
+/// <summary>mwz – the MediaWizz command line. Commands and options are English; output follows the Windows language.</summary>
+[SupportedOSPlatform("windows")]
+internal static class Program
+{
+    private const string ServiceName = "MediaWizz";
+    private const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+
+    private static async Task<int> Main(string[] args)
+    {
+        Text.Use(null);
+        var command = args.FirstOrDefault()?.ToLowerInvariant();
+        try
+        {
+            return command switch
+            {
+                null or "help" or "-h" or "--help" or "/?" => Usage(),
+                "version" or "--version" => Print(Engine.Version),
+                "status" => await Status(),
+                "pause" => await Simple("pause", "cli.paused"),
+                "resume" => await Simple("resume", "cli.resumed"),
+                "settings" => Print(DataLocation.SettingsFile(DataLocation.Resolve(Option(args, "--data"), WindowsPlatform.RegistryDataDirectory))),
+                "install" => Install(Option(args, "--data")),
+                "uninstall" => Uninstall(),
+                _ => Fail(Text.Get("cli.unknown", command) + Environment.NewLine + Environment.NewLine + Text.Get("cli.usage")),
+            };
+        }
+        catch (Exception e)
+        {
+            return Fail(Text.Get("cli.failed", e.Message));
+        }
+    }
+
+    private static int Usage() => Print(Text.Get("cli.usage"));
+
+    private static int Print(string text)
+    {
+        Console.WriteLine(text);
+        return 0;
+    }
+
+    private static int Fail(string text)
+    {
+        Console.Error.WriteLine(text);
+        return 1;
+    }
+
+    private static string? Option(string[] args, string name)
+    {
+        var i = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    private static async Task<int> Status()
+    {
+        var response = await Pipe.AskAsync(new PipeRequest("status"), TimeSpan.FromSeconds(5));
+        if (response?.Status is not { } s)
+            return Fail(Text.Get("cli.noservice"));
+        Console.WriteLine($"MediaWizz {s.Version}: {s.StateText}");
+        Console.WriteLine(Text.Get("status.files", s.Files));
+        Console.WriteLine(Text.Get("status.queue", s.Waiting));
+        foreach (var v in s.Volumes)
+            Console.WriteLine("  " + Text.Get("status.volume", $"{v.Name} ({v.Mount})", v.Text));
+        Console.WriteLine($"{Text.Get("settings.datadir")}: {s.DataDirectory}");
+        if (s.RecentEvents.Count > 0)
+        {
+            Console.WriteLine();
+            foreach (var e in s.RecentEvents)
+                Console.WriteLine("  " + e);
+        }
+        return 0;
+    }
+
+    private static async Task<int> Simple(string command, string doneKey)
+    {
+        var response = await Pipe.AskAsync(new PipeRequest(command), TimeSpan.FromSeconds(5));
+        if (response is null)
+            return Fail(Text.Get("cli.noservice"));
+        return response.Ok ? Print(Text.Get(doneKey)) : Fail(Text.Get("cli.failed", response.Error ?? ""));
+    }
+
+    private static bool IsAdministrator() =>
+        new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+
+    /// <summary>
+    /// Registers MediaWizz.exe (next to mwz.exe) as a service that starts
+    /// automatically, delayed, and restarts after a crash; adds the tray to
+    /// everyone's sign-in. --data sets the data folder (default C:\ProgramData\MediaWizz).
+    /// </summary>
+    private static int Install(string? data)
+    {
+        if (!IsAdministrator())
+            return Fail(Text.Get("cli.admin"));
+        var folder = AppContext.BaseDirectory;
+        var exe = Path.Combine(folder, "MediaWizz.exe");
+        if (!File.Exists(exe))
+            return Fail(Text.Get("cli.failed", exe));
+
+        using (var key = Registry.LocalMachine.CreateSubKey(DataLocation.RegistryKey))
+        {
+            if (!string.IsNullOrWhiteSpace(data))
+                key.SetValue(DataLocation.RegistryValue, Path.GetFullPath(data));
+        }
+        var dataDirectory = DataLocation.Resolve(null, WindowsPlatform.RegistryDataDirectory);
+        Directory.CreateDirectory(dataDirectory);
+
+        if (Sc("query", ServiceName) != 0)
+            Must(Sc("create", ServiceName, "binPath=", $"\"{exe}\" service", "start=", "delayed-auto", "DisplayName=", "MediaWizz"));
+        else
+            Must(Sc("config", ServiceName, "binPath=", $"\"{exe}\" service", "start=", "delayed-auto"));
+        Sc("description", ServiceName, "Checks, measures and tags media files in the background.");
+        Sc("failure", ServiceName, "reset=", "86400", "actions=", "restart/60000/restart/60000/restart/600000");
+        Sc("start", ServiceName);
+
+        using (var run = Registry.LocalMachine.CreateSubKey(RunKey))
+            run.SetValue("MediaWizz", $"\"{exe}\" tray");
+        Process.Start(new ProcessStartInfo(exe, "tray") { UseShellExecute = true });
+        return Print(Text.Get("cli.installed", dataDirectory));
+    }
+
+    private static int Uninstall()
+    {
+        if (!IsAdministrator())
+            return Fail(Text.Get("cli.admin"));
+        Sc("stop", ServiceName);
+        Sc("delete", ServiceName);
+        using (var run = Registry.LocalMachine.OpenSubKey(RunKey, writable: true))
+            run?.DeleteValue("MediaWizz", throwOnMissingValue: false);
+        return Print(Text.Get("cli.uninstalled", DataLocation.Resolve(null, WindowsPlatform.RegistryDataDirectory)));
+    }
+
+    private static void Must(int exitCode)
+    {
+        if (exitCode != 0)
+            throw new InvalidOperationException($"sc.exe exit code {exitCode}");
+    }
+
+    private static int Sc(params string[] args)
+    {
+        var info = new ProcessStartInfo("sc.exe") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in args)
+            info.ArgumentList.Add(a);
+        using var process = Process.Start(info)!;
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+}

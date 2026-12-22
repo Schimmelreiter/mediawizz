@@ -1,0 +1,105 @@
+# MediaWizz
+
+*[Deutsche Fassung](README.de.md)*
+
+MediaWizz looks after a large video collection on Windows. It runs as a service in the background, keeps track of every media file, and will measure, check and tag them without getting in the way of anyone watching.
+
+Planned, in this order:
+
+1. **Base** (this version): service, tray icon, command line, database, change journal, load protection, settings window
+2. **Measure**: technical data per file, quality rating, one hidden `.movie.yaml` per folder
+3. **Check**: playability (full decode), CRC32 in an NTFS stream, `.sfv` and database, bit-rot alarm, Explorer right-click
+4. **Home Assistant**: status over MQTT or webhook, commands
+5. **Tags**: controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
+6. **Explorer column**: tags as a column and in the properties
+7. **Review**: contact sheets and targeted previews
+
+## What it does today
+
+- Watches the folders you choose. Junctions below them are followed, so genres can be moved between volumes (RAID enclosures) while their paths stay the same; the database keys every file by that logical path.
+- Learns about new, changed, renamed, moved and deleted files from each volume's NTFS change journal instead of scanning. A volume is walked completely only the first time, when its journal was reset, or when files vanished together with their folder.
+- A file seen on another volume after a move is marked for verification. Files on a volume that is offline are never marked as deleted.
+- **Load protection.** "Idle" means spare capacity, not "nobody at the keyboard": a volume is left alone while other programs read from it (receivers over SMB, players, copies), all work pauses while the processor is busy and during quiet hours, and work resumes only after a calm period. MediaWizz itself runs with the lowest processor and I/O priority.
+- Backs up its database every day (the last 7 are kept).
+
+## Install
+
+Unpack the release zip to a folder of your choice, e.g. `D:\Programme\MediaWizz`, then in an administrator command prompt:
+
+```
+mwz install
+mwz install --data E:\Data\MediaWizz
+```
+
+The first form keeps database, settings, logs and backups in `C:\ProgramData\MediaWizz`, the second elsewhere. Install registers the service (delayed automatic start, restarts after a crash) and starts the tray icon at every sign-in. `mwz uninstall` removes both and leaves the data folder.
+
+Then open **Settings…** from the tray icon and add the folders to watch.
+
+## Settings
+
+Everything specific to a collection is a setting, not code. The settings window (tray icon → Settings…) has these pages:
+
+- **General**: language (Windows display language, German, English), data folder
+- **Collection**: folders to watch, folder names to skip anywhere, media file extensions
+- **Folder layout**: how the folders below a watched folder are organised
+- **Load protection**: processor limit, read limit for other programs, calm period, quiet hours
+- **Tags**: the tag vocabulary (arrives with part 5)
+
+The service owns the settings file `mediawizz.yaml` in the data folder; the window asks the service to save. Editing the file by hand is fine while the service is stopped.
+
+### Folder layout
+
+Patterns are relative to each watched folder and are tried from top to bottom; the first match wins. Placeholders are written in angle brackets: `<Genre>`, `<Series>` and `<Movie>` have a meaning, any other name (for instance `<Label>`) is kept for later rules. A folder name may mix text and placeholders.
+
+```yaml
+layouts:
+- pattern: <Genre> (<Label>)\<Movie>
+  kind: Movie
+  genre_as_tag: true
+- pattern: <Genre>\<Series>\<Movie>
+  kind: Movie
+  genre_as_tag: true
+  series_as_tag: true
+- pattern: <Genre>\<Movie>
+  kind: Movie
+  genre_as_tag: true
+part_folders:
+- CD?
+- VIDEO_TS
+```
+
+`kind` is `Movie` (one movie per folder) or `Clips` (a folder of loose files). Folders inside a movie folder that hold its parts (CD1, VIDEO_TS, BDMV …) are listed under `part_folders`; they belong to the movie above them. The settings window has a box to try a folder against the patterns.
+
+### Load protection
+
+```yaml
+load:
+  cpu_limit_percent: 60
+  foreign_read_limit_mb_per_second: 1
+  resume_after_seconds: 120
+  quiet_hours:
+  - 18:00-23:30
+```
+
+## Command line
+
+```
+mwz status      what the service is doing, per volume
+mwz pause       pause all work
+mwz resume      resume
+mwz settings    path of the settings file in use
+mwz version
+```
+
+Commands and options are English. Messages are German on a German Windows and English otherwise.
+
+## Building
+
+.NET 10 SDK. `dotnet build` builds everything (also on Linux, for checking); `dotnet test tests/MediaWizz.Tests` runs the tests. Every push to `main` is built on GitHub; a tag `v*` publishes a release zip.
+
+| Project | What |
+|---|---|
+| `src/MediaWizz.Core` | Settings, database, layouts, load protection, engine (platform-neutral) |
+| `src/MediaWizz.Windows` | Change journal, disk counters, priorities, pipe access rules |
+| `src/MediaWizz` | `MediaWizz.exe`: service, tray, settings window |
+| `src/mwz` | `mwz.exe`: command line |

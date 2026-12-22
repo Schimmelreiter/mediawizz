@@ -1,0 +1,145 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+
+namespace MediaWizz.App;
+
+/// <summary>The tray icon: shows what the service does, pauses and resumes it, opens log and settings.</summary>
+[SupportedOSPlatform("windows")]
+internal sealed class TrayContext : ApplicationContext
+{
+    private readonly NotifyIcon _icon = new();
+    private readonly ContextMenuStrip _menu = new();
+    private readonly ToolStripMenuItem _state = new() { Enabled = false };
+    private readonly ToolStripMenuItem _files = new() { Enabled = false };
+    private readonly ToolStripMenuItem _volumes = new() { Enabled = false };
+    private readonly ToolStripMenuItem _pause = new();
+    private readonly ToolStripMenuItem _log = new();
+    private readonly ToolStripMenuItem _settings = new();
+    private readonly ToolStripMenuItem _exit = new();
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 5000 };
+    private ServiceStatus? _status;
+    private string? _iconState;
+    private SettingsForm? _settingsForm;
+
+    public TrayContext()
+    {
+        _menu.Items.AddRange([_state, _files, _volumes, new ToolStripSeparator(), _pause, _log, _settings,
+            new ToolStripSeparator(), _exit]);
+        _pause.Click += async (_, _) => await Ask(_status?.UserPaused == true ? "resume" : "pause");
+        _log.Click += (_, _) => OpenLog();
+        _settings.Click += (_, _) => OpenSettings();
+        _exit.Click += (_, _) => ExitThread();
+        _icon.ContextMenuStrip = _menu;
+        _icon.DoubleClick += (_, _) => OpenSettings();
+        _icon.Visible = true;
+        _timer.Tick += async (_, _) => await Refresh();
+        _timer.Start();
+        Show(null);
+        _ = Refresh();
+    }
+
+    private async Task Ask(string command)
+    {
+        var response = await Pipe.AskAsync(new PipeRequest(command), TimeSpan.FromSeconds(5));
+        Show(response?.Status);
+    }
+
+    private async Task Refresh()
+    {
+        var response = await Pipe.AskAsync(new PipeRequest("status"), TimeSpan.FromSeconds(3));
+        Show(response?.Status);
+    }
+
+    private void Show(ServiceStatus? status)
+    {
+        _status = status;
+        _pause.Text = Text.Get(status?.UserPaused == true ? "tray.resume" : "tray.pause");
+        _pause.Enabled = status is not null;
+        _log.Text = Text.Get("tray.log");
+        _settings.Text = Text.Get("tray.settings");
+        _exit.Text = Text.Get("tray.exit");
+
+        if (status is null)
+        {
+            _state.Text = Text.Get("state.offline");
+            _files.Visible = _volumes.Visible = false;
+            SetIcon("offline");
+            _icon.Text = "MediaWizz – " + Text.Get("state.offline");
+            return;
+        }
+        _state.Text = status.StateText;
+        _files.Visible = _volumes.Visible = true;
+        _files.Text = Text.Get("status.files", status.Files) + " · " + Text.Get("status.queue", status.Waiting);
+        _volumes.Text = string.Join("  ·  ", status.Volumes.Select(v => Text.Get("status.volume", v.Name, v.Text)));
+        _volumes.Visible = status.Volumes.Count > 0;
+        SetIcon(status.State);
+        var tip = $"MediaWizz – {status.StateText}\n{Text.Get("status.queue", status.Waiting)}";
+        _icon.Text = tip.Length > 127 ? tip[..127] : tip;
+    }
+
+    private void OpenLog()
+    {
+        var folder = _status is { } s
+            ? DataLocation.LogDirectory(s.DataDirectory)
+            : DataLocation.LogDirectory(DataLocation.Resolve(null, Windows.WindowsPlatform.RegistryDataDirectory));
+        var today = Path.Combine(folder, $"mediawizz-{DateTime.Now:yyyyMMdd}.log");
+        var target = File.Exists(today) ? today : folder;
+        if (File.Exists(target) || Directory.Exists(target))
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+    }
+
+    private void OpenSettings()
+    {
+        if (_settingsForm is { IsDisposed: false })
+        {
+            _settingsForm.Activate();
+            return;
+        }
+        _settingsForm = new SettingsForm();
+        _settingsForm.Show();
+    }
+
+    /// <summary>A small round icon: green working, grey idle, amber paused, red service missing.</summary>
+    private void SetIcon(string state)
+    {
+        if (_iconState == state)
+            return;
+        _iconState = state;
+        var colour = state switch
+        {
+            "running" => Color.FromArgb(46, 160, 67),
+            "paused" => Color.FromArgb(219, 154, 4),
+            "offline" => Color.FromArgb(207, 34, 46),
+            _ => Color.FromArgb(110, 119, 129),
+        };
+        using var bitmap = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bitmap))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var fill = new SolidBrush(colour);
+            g.FillEllipse(fill, 1, 1, 30, 30);
+            using var font = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
+            TextRenderer.DrawText(g, "M", font, new Rectangle(0, 0, 32, 32), Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+        var handle = bitmap.GetHicon();
+        var old = _icon.Icon;
+        _icon.Icon = (Icon)Icon.FromHandle(handle).Clone();
+        DestroyIcon(handle);
+        old?.Dispose();
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr handle);
+
+    protected override void ExitThreadCore()
+    {
+        _timer.Stop();
+        _icon.Visible = false;
+        _icon.Dispose();
+        base.ExitThreadCore();
+    }
+}

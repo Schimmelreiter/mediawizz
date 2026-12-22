@@ -1,0 +1,47 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Test
+        run: dotnet test tests/MediaWizz.Tests -c Release
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.0.0-dev' }
+          foreach ($project in 'src/MediaWizz', 'src/mwz') {
+            dotnet publish $project -c Release -r win-x64 --self-contained -o publish/MediaWizz -p:Version=$version
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Copy-Item README.md, README.de.md publish/MediaWizz/
+          Compress-Archive -Path publish/MediaWizz -DestinationPath "MediaWizz-$version-win-x64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MediaWizz-win-x64
+          path: MediaWizz-*-win-x64.zip
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: gh release create $env:GITHUB_REF_NAME (Get-Item MediaWizz-*-win-x64.zip).FullName --title "MediaWizz $env:GITHUB_REF_NAME" --generate-notes

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MediaWizz.Core/MediaWizz.Core.csproj" />
+    <Project Path="src/MediaWizz.Windows/MediaWizz.Windows.csproj" />
+    <Project Path="src/MediaWizz/MediaWizz.csproj" />
+    <Project Path="src/mwz/mwz.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MediaWizz.Tests/MediaWizz.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,67 @@
+using System.Runtime.Versioning;
+using MediaWizz.Windows;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace MediaWizz.App;
+
+/// <summary>
+/// MediaWizz.exe service   – the Windows service (started by Windows)
+/// MediaWizz.exe tray      – the tray icon (default, started at sign-in)
+/// MediaWizz.exe settings  – only the settings window
+/// The command line tool is mwz.exe.
+/// </summary>
+[SupportedOSPlatform("windows")]
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        var mode = args.FirstOrDefault()?.ToLowerInvariant() ?? "tray";
+        var data = Option(args, "--data");
+        switch (mode)
+        {
+            case "service":
+                RunService(data);
+                return 0;
+            case "settings":
+                ApplicationConfiguration.Initialize();
+                Text.Use(null);
+                Application.Run(new SettingsForm());
+                return 0;
+            default:
+                ApplicationConfiguration.Initialize();
+                Text.Use(null);
+                using (var single = new Mutex(true, @"Local\MediaWizzTray", out var first))
+                {
+                    if (!first)
+                        return 0;
+                    Application.Run(new TrayContext());
+                }
+                return 0;
+        }
+    }
+
+    private static string? Option(string[] args, string name)
+    {
+        var i = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    private static void RunService(string? data)
+    {
+        var dataDirectory = DataLocation.Resolve(data, WindowsPlatform.RegistryDataDirectory);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddWindowsService(o => o.ServiceName = "MediaWizz");
+        builder.Services.AddSingleton(new Engine(new WindowsPlatform(), dataDirectory,
+            new Log(DataLocation.LogDirectory(dataDirectory))));
+        builder.Services.AddHostedService<Worker>();
+        builder.Build().Run();
+    }
+}
+
+[SupportedOSPlatform("windows")]
+internal sealed class Worker(Engine engine) : BackgroundService
+{
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => engine.RunAsync(stoppingToken);
+}
