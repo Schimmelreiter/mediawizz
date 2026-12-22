@@ -6,8 +6,8 @@ MediaWizz kümmert sich unter Windows um eine große Videosammlung. Es läuft al
 
 Geplant, in dieser Reihenfolge:
 
-1. **Grundgerüst** (diese Version): Dienst, Tray-Symbol, Kommandozeile, Datenbank, Änderungsjournal, Lastschutz, Einstellungsfenster
-2. **Vermessen**: technische Daten je Datei, Qualitätsbewertung, eine versteckte `.movie.yaml` pro Ordner
+1. **Grundgerüst** (fertig): Dienst, Tray-Symbol, Kommandozeile, Datenbank, Änderungsjournal, Lastschutz, Einstellungsfenster
+2. **Vermessen** (diese Version): technische Daten je Datei, eine versteckte `.movie.yaml` pro Ordner
 3. **Prüfen**: Abspielbarkeit (vollständiges Dekodieren), CRC32 im NTFS-Stream, in `.sfv` und Datenbank, Alarm bei schleichenden Bitfehlern, Explorer-Rechtsklick
 4. **Home Assistant**: Status per MQTT oder Webhook, Befehle
 5. **Tags**: fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
@@ -19,6 +19,8 @@ Geplant, in dieser Reihenfolge:
 - Überwacht die gewählten Ordner. Junctions darunter werden verfolgt. So lassen sich Genres zwischen Laufwerken (RAID-Gehäusen) verschieben, ohne dass sich ihre Pfade ändern; die Datenbank führt jede Datei unter diesem logischen Pfad.
 - Erfährt von neuen, geänderten, umbenannten, verschobenen und gelöschten Dateien über das NTFS-Änderungsjournal des jeweiligen Laufwerks, statt zu suchen. Ein Laufwerk wird nur dann komplett durchgegangen, wenn es neu ist, sein Journal zurückgesetzt wurde oder Dateien samt Ordner verschwunden sind.
 - Eine Datei, die nach dem Verschieben auf einem anderen Laufwerk auftaucht, wird zur Nachprüfung vorgemerkt. Dateien auf einem nicht erreichbaren Laufwerk werden nie als gelöscht markiert.
+- Vermisst neue und geänderte Dateien mit MediaInfo: Codec, Auflösung, Bildrate, Bitrate, Bits pro Pixel, Encoder, Tonspuren und Dateien, die zu früh enden. Das läuft in einem eigenen Programm, eine kaputte Datei kann den Dienst also nicht mitreißen.
+- Schreibt die Ergebnisse eines Ordners in eine versteckte `.movie.yaml` darin (Name einstellbar, oder keine). Sie wandern mit dem Ordner mit und werden wieder eingelesen, statt neu zu messen.
 - **Lastschutz.** Leerlauf heißt freie Kapazität, nicht „niemand am Rechner“: Ein Laufwerk bleibt unberührt, solange andere Programme davon lesen (Receiver per SMB, Player, Kopien). Bei ausgelastetem Prozessor und in Ruhezeiten ruht alles, und weiter geht es erst nach einer ruhigen Phase. MediaWizz selbst läuft mit niedrigster Prozessor- und E/A-Priorität.
 - Sichert seine Datenbank täglich (die letzten 7 bleiben).
 
@@ -40,7 +42,7 @@ Danach im Tray-Symbol **Einstellungen…** öffnen und die zu überwachenden Ord
 Alles, was eine bestimmte Sammlung betrifft, ist Einstellung und nicht Programmcode. Das Einstellungsfenster (Tray-Symbol → Einstellungen…) hat diese Seiten:
 
 - **Allgemein**: Sprache (wie Windows, Deutsch, Englisch), Datenordner
-- **Sammlung**: überwachte Ordner, überall auszulassende Ordnernamen, Endungen von Mediendateien
+- **Sammlung**: überwachte Ordner, überall auszulassende Ordnernamen, Endungen von Mediendateien, Name der Ergebnisdatei
 - **Ordnerstruktur**: wie die Ordner unterhalb eines überwachten Ordners aufgebaut sind
 - **Lastschutz**: Prozessorgrenze, Lesegrenze für andere Programme, ruhige Phase, Ruhezeiten
 - **Tags**: der Tag-Wortschatz (kommt mit Teil 5)
@@ -100,3 +102,5 @@ Befehle und Optionen sind englisch. Die Meldungen erscheinen auf einem deutschen
 ## Lizenz
 
 MediaWizz ist freie Software unter der [GNU General Public License v3.0](LICENSE): Man darf es nutzen, ändern und weitergeben; weitergegebene geänderte Fassungen müssen unter derselben Lizenz und mit Quellcode bleiben. Verbindlich ist der englische Lizenztext.
+
+MediaWizz verwendet die Bibliothek [MediaInfo](https://mediaarea.net/MediaInfo), Copyright (c) 2002-2026 MediaArea.net SARL (BSD-2-Klausel).

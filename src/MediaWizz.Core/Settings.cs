@@ -90,6 +90,12 @@ public sealed class Settings
         "VIDEO_TS", "AUDIO_TS", "BDMV", "CERTIFICATE",
     ];
 
+    /// <summary>
+    /// Name of the hidden file with the results, one per folder. Empty: keep
+    /// results in the database only.
+    /// </summary>
+    public string FolderFile { get; set; } = ".movie.yaml";
+
     public LoadSettings Load { get; set; } = new();
 
     private static readonly IDeserializer Reader = new DeserializerBuilder()
@@ -139,7 +145,13 @@ public sealed class Settings
         if (Language is not ("de" or "en"))
             Language = "auto";
 
+        FolderFile = (FolderFile ?? "").Trim();
+
         var problems = new List<string>();
+        if (FolderFile.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0 || FolderFile is "." or "..")
+            problems.Add($"'{FolderFile}' is not a file name");
+        else if (IsMediaFile(FolderFile))
+            problems.Add($"'{FolderFile}' looks like a media file");
         if (Load.CpuLimitPercent is < 5 or > 100)
             problems.Add("cpu_limit_percent must be between 5 and 100");
         if (Load.ForeignReadLimitMbPerSecond < 0)

@@ -183,7 +183,7 @@ internal static class UsnJournal
             changes.Add(new Change(ChangeKind.Renamed, path, oldPath, r.File, r.Directory));
         else if (created)
             changes.Add(new Change(ChangeKind.Created, path, null, r.File, r.Directory));
-        else if ((reasons & DataReasons) != 0)
+        else if ((reasons & (DataReasons | USN_REASON_HARD_LINK_CHANGE)) != 0)
             changes.Add(new Change(ChangeKind.Modified, path, null, r.File, r.Directory));
     }
 

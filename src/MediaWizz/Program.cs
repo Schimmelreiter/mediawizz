@@ -9,6 +9,7 @@ namespace MediaWizz.App;
 /// MediaWizz.exe service   – the Windows service (started by Windows)
 /// MediaWizz.exe tray      – the tray icon (default, started at sign-in)
 /// MediaWizz.exe settings  – only the settings window
+/// MediaWizz.exe measure   – helper of the service that reads technical data
 /// The command line tool is mwz.exe.
 /// </summary>
 [SupportedOSPlatform("windows")]
@@ -24,6 +25,8 @@ internal static class Program
             case "service":
                 RunService(data);
                 return 0;
+            case "measure":
+                return MeasureServer.Run();
             case "settings":
                 ApplicationConfiguration.Initialize();
                 Text.Use(null);

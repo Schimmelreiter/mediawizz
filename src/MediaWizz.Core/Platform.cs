@@ -55,9 +55,24 @@ public interface IPlatform
     /// <summary>Lowest processor and I/O priority for the current thread until disposed.</summary>
     IDisposable BackgroundMode();
 
+    /// <summary>A program of its own that reads the technical data of files.</summary>
+    IMeasurer CreateMeasurer();
+
     /// <summary>A pipe instance that ordinary users may connect to.</summary>
     NamedPipeServerStream CreatePipe();
 }
+
+/// <summary>Reads technical data of media files. A broken file can only take the helper down, not the service.</summary>
+public interface IMeasurer : IDisposable
+{
+    /// <summary>MediaInfo's JSON for a file; throws MeasureException when the file defeats the helper.</summary>
+    string Measure(string physicalPath);
+
+    /// <summary>Bytes read so far, also during a running measurement.</summary>
+    long BytesRead { get; }
+}
+
+public sealed class MeasureException(string message) : Exception(message);
 
 /// <summary>Counts the bytes MediaWizz itself reads, per volume, so the load check can subtract them.</summary>
 public sealed class ReadMeter

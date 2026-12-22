@@ -6,10 +6,10 @@ namespace MediaWizz;
 /// The service's work loop: keeps the list of files current from the volumes'
 /// change journals, walks a volume completely when its journal cannot be
 /// trusted, honours the load protection and answers tray and command line.
-/// Measuring and checking files come in later parts; here files only get
-/// recorded and marked as waiting.
+/// New and changed files are measured one after the other per volume; the
+/// results go to the database and to one hidden file per folder.
 /// </summary>
-public sealed class Engine
+public sealed partial class Engine
 {
     private static readonly TimeSpan Tick = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan JournalInterval = TimeSpan.FromSeconds(30);
@@ -81,6 +81,7 @@ public sealed class Engine
         finally
         {
             await pipe;
+            StopMeasuring();
             lock (_gate)
                 db.AddEvent("service", null, "stopped");
             _db = null;
@@ -127,6 +128,7 @@ public sealed class Engine
         if (_rootsChanged || now - _lastRoots >= RootsInterval)
             RefreshRoots(db, now);
 
+        CountMeasurerReads();
         var sample = new LoadSample(now, _platform.CpuPercent(),
             _volumes.ToDictionary(v => v.Guid,
                 v => new VolumeLoad(v.Online, v.Online ? _platform.ReadBytesPerSecond(v) : 0, _meter.TakeRate(v.Guid, now)),
@@ -170,6 +172,7 @@ public sealed class Engine
             if (MayWork(guid))
                 StartWalk(db, guid);
         }
+        StartMeasuring(db);
 
         var backups = DataLocation.BackupDirectory(_dataDirectory);
         if (db.LastBackup(backups) is not { } last || DateTime.Now - last >= BackupInterval)
@@ -260,7 +263,18 @@ public sealed class Engine
             return;
         }
         foreach (var change in batch.Changes)
-            Apply(db, id, change, volume.Guid);
+        {
+            try
+            {
+                Apply(db, id, change, volume.Guid);
+            }
+            catch (Exception e)
+            {
+                // One entry must not hold up all that follow; the walk finds what it was about.
+                _log.Error($"journal entry {change}", e);
+                NeedsWalk(volume.Guid);
+            }
+        }
         db.SetJournalPosition(id, batch.JournalId, batch.NextUsn);
     }
 
@@ -275,11 +289,13 @@ public sealed class Engine
             settings = _settings;
         }
         // The file ID finds the record even when folders above it were renamed or deleted meanwhile.
-        var known = change.IsDirectory ? null : db.FindByReference(volumeId, change.FileReference);
+        // A file with hard links has several records: only those whose path is gone are affected.
+        var known = change.IsDirectory ? [] : db.FindByReference(volumeId, change.FileReference);
+        var gone = known.Where(k => paths.ToPhysical(k.Path) is not { } p || !Exists(p)).ToList();
         if (change.Kind == ChangeKind.Deleted)
         {
-            if (known is not null)
-                db.MarkDeleted(known.Path, volumeId, change.FileReference);
+            foreach (var record in gone)
+                db.MarkDeleted(record.Path, volumeId, change.FileReference);
             return;
         }
         if (change.PhysicalPath is null)
@@ -300,17 +316,31 @@ public sealed class Engine
             case ChangeKind.Renamed or ChangeKind.Created or ChangeKind.Modified when !change.IsDirectory:
                 if (Wanted(logical))
                 {
-                    if (known is not null && !LibraryPaths.Same(known.Path, logical!))
-                        db.Rename(known.Path, logical!, folder: false);
+                    if (!known.Any(k => LibraryPaths.Same(k.Path, logical!)))
+                    {
+                        var source = gone.FirstOrDefault(k => oldLogical is not null && LibraryPaths.Same(k.Path, oldLogical))
+                                     ?? gone.FirstOrDefault();
+                        if (source is not null)
+                        {
+                            db.Rename(source.Path, logical!, folder: false);
+                            gone.Remove(source);
+                        }
+                    }
                     See(db, volumeId, logical!, change.PhysicalPath);
                 }
-                else if (known is not null)
+                foreach (var record in gone)
+                    db.MarkDeleted(record.Path, volumeId, change.FileReference); // moved out of the collection, or a link removed
+                foreach (var record in known.Except(gone).Where(k => logical is null || !LibraryPaths.Same(k.Path, logical)))
                 {
-                    db.MarkDeleted(known.Path, volumeId, change.FileReference); // moved out of the collection
+                    if (paths.ToPhysical(record.Path) is { } other && Exists(other))
+                        See(db, volumeId, record.Path, other); // an edit shows under every name of the file
                 }
                 break;
         }
     }
+
+    /// <summary>Replaced in the tests, which have no Windows paths.</summary>
+    internal Func<string, bool> Exists { get; set; } = File.Exists;
 
     private void See(Database db, long volumeId, string logical, string physical)
     {
@@ -496,12 +526,13 @@ public sealed class Engine
             {
                 var d = _decisions.FirstOrDefault(x => x.Volume == v.Guid) ?? new VolumeDecision(v.Guid, PauseReason.Offline, 0);
                 var text = !d.MayWork ? LoadGovernor.Describe(d)
-                    : Text.Get(_walking.Contains(v.Guid) ? "state.walking" : "state.ready");
+                    : Text.Get(_walking.Contains(v.Guid) ? "state.walking"
+                        : _measuring.ContainsKey(v.Guid) ? "state.measuring" : "state.ready");
                 return new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text);
             }).ToList();
             var waiting = db?.CountWaiting() ?? 0;
             var state = _governor.UserPaused ? "paused"
-                : _walking.Count > 0 ? "running"
+                : _walking.Count > 0 || _measuring.Count > 0 ? "running"
                 : "idle";
             return new ServiceStatus(
                 Version,

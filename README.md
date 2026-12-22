@@ -6,8 +6,8 @@ MediaWizz looks after a large video collection on Windows. It runs as a service 
 
 Planned, in this order:
 
-1. **Base** (this version): service, tray icon, command line, database, change journal, load protection, settings window
-2. **Measure**: technical data per file, quality rating, one hidden `.movie.yaml` per folder
+1. **Base** (done): service, tray icon, command line, database, change journal, load protection, settings window
+2. **Measure** (this version): technical data per file, one hidden `.movie.yaml` per folder
 3. **Check**: playability (full decode), CRC32 in an NTFS stream, `.sfv` and database, bit-rot alarm, Explorer right-click
 4. **Home Assistant**: status over MQTT or webhook, commands
 5. **Tags**: controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
@@ -19,6 +19,8 @@ Planned, in this order:
 - Watches the folders you choose. Junctions below them are followed, so genres can be moved between volumes (RAID enclosures) while their paths stay the same; the database keys every file by that logical path.
 - Learns about new, changed, renamed, moved and deleted files from each volume's NTFS change journal instead of scanning. A volume is walked completely only the first time, when its journal was reset, or when files vanished together with their folder.
 - A file seen on another volume after a move is marked for verification. Files on a volume that is offline are never marked as deleted.
+- Measures new and changed files with MediaInfo: codec, resolution, frame rate, bitrate, bits per pixel, encoder, audio tracks, files that end too early. This runs in a program of its own, so a broken file cannot take the service down.
+- Writes the results of a folder to a hidden `.movie.yaml` in it (name adjustable, or none). They travel with the folder and are read back instead of measuring again.
 - **Load protection.** "Idle" means spare capacity, not "nobody at the keyboard": a volume is left alone while other programs read from it (receivers over SMB, players, copies), all work pauses while the processor is busy and during quiet hours, and work resumes only after a calm period. MediaWizz itself runs with the lowest processor and I/O priority.
 - Backs up its database every day (the last 7 are kept).
 
@@ -40,7 +42,7 @@ Then open **Settings…** from the tray icon and add the folders to watch.
 Everything specific to a collection is a setting, not code. The settings window (tray icon → Settings…) has these pages:
 
 - **General**: language (Windows display language, German, English), data folder
-- **Collection**: folders to watch, folder names to skip anywhere, media file extensions
+- **Collection**: folders to watch, folder names to skip anywhere, media file extensions, name of the results file
 - **Folder layout**: how the folders below a watched folder are organised
 - **Load protection**: processor limit, read limit for other programs, calm period, quiet hours
 - **Tags**: the tag vocabulary (arrives with part 5)
@@ -107,3 +109,5 @@ Commands and options are English. Messages are German on a German Windows and En
 ## License
 
 MediaWizz is free software under the [GNU General Public License v3.0](LICENSE): you may use, change and pass it on; changed versions that are passed on must stay under the same license, with their source code.
+
+MediaWizz uses [MediaInfo](https://mediaarea.net/MediaInfo) library, Copyright (c) 2002-2026 MediaArea.net SARL (BSD 2-Clause).

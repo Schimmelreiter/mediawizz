@@ -305,7 +305,7 @@ public sealed class DatabaseTests : IDisposable
         Assert.NotNull(_db.Find(@"E:\Media\Videos\Drama\Der Film\a2.avi"));
         Assert.NotNull(_db.Find(@"E:\Media\Videos\Drama\Filmchen\c.avi"));
         Assert.Equal(2, _db.PathsUnder(@"E:\Media\Videos\Drama\Der Film", _v1).Count);
-        Assert.Equal(12, _db.FindByReference(_v1, 12)!.FileReference);
+        Assert.Equal(12, _db.FindByReference(_v1, 12).Single().FileReference);
     }
 
     [Fact]
@@ -328,6 +328,7 @@ public sealed class DatabaseTests : IDisposable
         var engine = new Engine(null!, _folder, new Log(Path.Combine(_folder, "logs")));
         var settings = new Settings { Exclude = ["Private"] };
         settings.Normalise();
+        engine.Exists = _ => false;
         engine.Attach(_db, settings);
         var paths = new LibraryPaths(settings.Exclude);
         paths.Add(@"E:\Media\Videos\Drama", @"G:\Videos\Drama");

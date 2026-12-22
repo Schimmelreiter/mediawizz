@@ -17,6 +17,7 @@ internal sealed class SettingsForm : Form
     private readonly ListBox _roots = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox _exclude = Lines();
     private readonly TextBox _extensions = new() { Dock = DockStyle.Fill };
+    private readonly TextBox _folderFile = new() { Width = 260 };
     private readonly DataGridView _layouts = new()
     {
         Dock = DockStyle.Fill,
@@ -103,6 +104,8 @@ internal sealed class SettingsForm : Form
         grid.Controls.Add(_exclude);
         grid.Controls.Add(Caption("settings.extensions"));
         grid.Controls.Add(_extensions);
+        grid.Controls.Add(Caption("settings.folderfile"));
+        grid.Controls.Add(_folderFile);
         return grid;
     }
 
@@ -196,6 +199,7 @@ internal sealed class SettingsForm : Form
         _roots.Items.AddRange(_settings.Roots.Cast<object>().ToArray());
         _exclude.Lines = _settings.Exclude.ToArray();
         _extensions.Text = string.Join(" ", _settings.Extensions);
+        _folderFile.Text = _settings.FolderFile;
         _layouts.Rows.Clear();
         foreach (var l in _settings.Layouts)
             _layouts.Rows.Add(l.Pattern, l.Kind, l.GenreAsTag, l.SeriesAsTag);
@@ -215,6 +219,7 @@ internal sealed class SettingsForm : Form
         s.Roots = _roots.Items.Cast<string>().ToList();
         s.Exclude = _exclude.Lines.ToList();
         s.Extensions = _extensions.Text.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries).ToList();
+        s.FolderFile = _folderFile.Text;
         s.Layouts = CollectLayouts();
         s.PartFolders = _parts.Lines.ToList();
         s.Load.CpuLimitPercent = (int)_cpu.Value;

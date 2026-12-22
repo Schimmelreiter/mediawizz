@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace MediaWizz;
@@ -19,7 +20,8 @@ public sealed record FileRecord(
     long Size,
     long ModifiedTicks,
     string State,
-    string? Crc32);
+    string? Crc32,
+    bool Measured);
 
 /// <summary>
 /// The MediaWizz database (SQLite). Only the service writes to it. Paths are
@@ -27,7 +29,7 @@ public sealed record FileRecord(
 /// </summary>
 public sealed class Database : IDisposable
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
 
@@ -90,6 +92,20 @@ public sealed class Database : IDisposable
                     detail TEXT);
                 CREATE INDEX events_time ON events(time);
                 PRAGMA user_version = 1;
+                """);
+        }
+        if (version < 2)
+        {
+            Execute("""
+                BEGIN;
+                ALTER TABLE files ADD COLUMN report TEXT;
+                ALTER TABLE files ADD COLUMN retry_after INTEGER NOT NULL DEFAULT 0;
+                CREATE TABLE dirty_folders(
+                    path TEXT PRIMARY KEY COLLATE NOCASE,
+                    volume_id INTEGER NOT NULL,
+                    retry_after INTEGER NOT NULL DEFAULT 0);
+                PRAGMA user_version = 2;
+                COMMIT;
                 """);
         }
     }
@@ -159,14 +175,19 @@ public sealed class Database : IDisposable
                 return SeenResult.Unchanged;
 
             // An edited file is measured anew; a moved one keeps its data but is verified again.
-            var state = edited || known.State == "new" ? "new" : moved || cameBack ? "verify" : known.State;
+            // Verifying needs a checksum; without one there is nothing to compare.
+            var measured = known.Measured;
+            var state = edited || !measured ? "new" : (moved || cameBack) && known.Crc32 is not null ? "verify" : "measured";
             Execute("""
                 UPDATE files SET volume_id = $v, file_ref = $r, size = $s, mtime = $m, state = $st,
+                    report = CASE WHEN $e THEN NULL ELSE report END, retry_after = 0,
                     missing_since = NULL, changed = CASE WHEN $e THEN $t ELSE changed END
                 WHERE id = $id
                 """, ("$v", volumeId), ("$r", fileReference), ("$s", size), ("$m", modifiedTicks),
                 ("$st", state), ("$e", edited ? 1 : 0), ("$t", now), ("$id", known.Id));
 
+            if (edited || moved || cameBack)
+                MarkDirtyLocked(path, volumeId);
             if (edited)
             {
                 AddEventLocked("changed", path, $"size {known.Size} -> {size}");
@@ -196,6 +217,7 @@ public sealed class Database : IDisposable
             if (fileReference is not null && known.FileReference is not null && known.FileReference != fileReference)
                 return false;
             Execute("UPDATE files SET state = 'deleted', missing_since = $t WHERE id = $id", ("$t", Now()), ("$id", known.Id));
+            MarkDirtyLocked(path, volumeId);
             AddEventLocked("deleted", path, null);
             return true;
         }
@@ -214,12 +236,18 @@ public sealed class Database : IDisposable
                 // A file that already exists under the new name is replaced by the renamed one.
                 Execute("DELETE FROM files WHERE path = $n", ("$n", newPath));
                 count = Execute("UPDATE files SET path = $n WHERE path = $o", ("$n", newPath), ("$o", oldPath));
+                if (Find(newPath)?.VolumeId is { } volume)
+                {
+                    MarkDirtyLocked(oldPath, volume);
+                    MarkDirtyLocked(newPath, volume);
+                }
             }
             else
             {
+                // The folder file moves along and holds names only, so nothing has to be rewritten.
                 var prefix = oldPath.TrimEnd('\\') + "\\";
                 count = Execute("""
-                    UPDATE files SET path = $n || substr(path, length($o) + 1)
+                    UPDATE OR REPLACE files SET path = $n || substr(path, length($o) + 1)
                     WHERE substr(path, 1, length($p)) = $p COLLATE NOCASE
                     """, ("$n", newPath.TrimEnd('\\')), ("$o", oldPath.TrimEnd('\\')), ("$p", prefix));
             }
@@ -234,23 +262,23 @@ public sealed class Database : IDisposable
         lock (_gate)
         {
             using var cmd = Command("""
-                SELECT id, path, volume_id, file_ref, size, mtime, state, crc32 FROM files WHERE path = $p
+                SELECT id, path, volume_id, file_ref, size, mtime, state, crc32, report IS NOT NULL FROM files WHERE path = $p
                 """, ("$p", path));
             using var r = cmd.ExecuteReader();
             return r.Read() ? Read(r) : null;
         }
     }
 
-    public FileRecord? FindByReference(long volumeId, long fileReference)
+    /// <summary>All paths of one file: more than one when it has hard links.</summary>
+    public IReadOnlyList<FileRecord> FindByReference(long volumeId, long fileReference)
     {
         lock (_gate)
         {
             using var cmd = Command("""
-                SELECT id, path, volume_id, file_ref, size, mtime, state, crc32 FROM files
+                SELECT id, path, volume_id, file_ref, size, mtime, state, crc32, report IS NOT NULL FROM files
                 WHERE volume_id = $v AND file_ref = $r AND state <> 'deleted'
                 """, ("$v", volumeId), ("$r", fileReference));
-            using var r = cmd.ExecuteReader();
-            return r.Read() ? Read(r) : null;
+            return ReadAll(cmd);
         }
     }
 
@@ -273,8 +301,126 @@ public sealed class Database : IDisposable
 
     public long CountFiles() => Count("SELECT count(*) FROM files WHERE state <> 'deleted'");
 
-    /// <summary>Files that still wait for work (new, edited or moved).</summary>
-    public long CountWaiting() => Count("SELECT count(*) FROM files WHERE state IN ('new', 'verify')");
+    /// <summary>Files that still have to be measured.</summary>
+    public long CountWaiting() => Count("SELECT count(*) FROM files WHERE state = 'new'");
+
+    // ---- measuring --------------------------------------------------------
+
+    /// <summary>The next files to measure on a volume: latest arrivals first, otherwise folder by folder.</summary>
+    public IReadOnlyList<FileRecord> NextToMeasure(long volumeId, int count)
+    {
+        lock (_gate)
+        {
+            using var cmd = Command("""
+                SELECT id, path, volume_id, file_ref, size, mtime, state, crc32, report IS NOT NULL FROM files
+                WHERE state = 'new' AND volume_id = $v AND retry_after <= $t
+                ORDER BY substr(coalesce(changed, first_seen), 1, 13) DESC, path LIMIT $n
+                """, ("$v", volumeId), ("$t", Seconds()), ("$n", count));
+            return ReadAll(cmd);
+        }
+    }
+
+    /// <summary>Stores a report, unless the file changed again in the meantime.</summary>
+    public bool SetReport(FileRecord file, FileReport report)
+    {
+        lock (_gate)
+        {
+            var done = Execute("""
+                UPDATE files SET report = $r, measured = $t, state = 'measured', retry_after = 0
+                WHERE id = $id AND path = $p AND size = $s AND mtime = $m AND state = 'new'
+                """, ("$r", JsonSerializer.Serialize(report, Pipe.Json)), ("$t", report.Measured ?? Now()), ("$id", file.Id),
+                ("$p", file.Path), ("$s", file.Size), ("$m", file.ModifiedTicks)) > 0;
+            if (done && file.VolumeId is { } volume)
+                MarkDirtyLocked(file.Path, volume);
+            return done;
+        }
+    }
+
+    public void Postpone(FileRecord file, TimeSpan wait)
+    {
+        lock (_gate)
+            Execute("UPDATE files SET retry_after = $t WHERE id = $id", ("$t", Seconds() + (long)wait.TotalSeconds), ("$id", file.Id));
+    }
+
+    /// <summary>Reports of the files directly in a folder.</summary>
+    public IReadOnlyList<FileReport> ReportsIn(string folder)
+    {
+        lock (_gate)
+        {
+            var (from, to) = Range(folder);
+            using var cmd = Command("""
+                SELECT path, size, mtime, report FROM files
+                WHERE path > $f AND path < $u AND instr(substr(path, length($f) + 1), '\') = 0
+                    AND report IS NOT NULL AND state <> 'deleted'
+                """, ("$f", from), ("$u", to));
+            using var r = cmd.ExecuteReader();
+            var list = new List<FileReport>();
+            while (r.Read())
+            {
+                if (JsonSerializer.Deserialize<FileReport>(r.GetString(3), Pipe.Json) is not { } report)
+                    continue;
+                // The row knows the current name; the report may be older than a rename.
+                report.Name = r.GetString(0)[from.Length..];
+                report.Size = r.GetInt64(1);
+                report.Modified = FileReport.Stamp(r.GetInt64(2));
+                list.Add(report);
+            }
+            return list;
+        }
+    }
+
+    /// <summary>Folders whose file has to be written, without those where files are still to be measured.</summary>
+    public IReadOnlyList<string> DirtyFolders(long volumeId, int count)
+    {
+        lock (_gate)
+        {
+            using var cmd = Command("""
+                SELECT d.path FROM dirty_folders d
+                WHERE d.volume_id = $v AND d.retry_after <= $t AND NOT EXISTS(
+                    SELECT 1 FROM files f WHERE f.path > d.path || '\' AND f.path < d.path || ']'
+                        AND f.state = 'new' AND f.retry_after <= $t
+                        AND instr(substr(f.path, length(d.path) + 2), '\') = 0)
+                LIMIT $n
+                """, ("$v", volumeId), ("$t", Seconds()), ("$n", count));
+            using var r = cmd.ExecuteReader();
+            var list = new List<string>();
+            while (r.Read())
+                list.Add(r.GetString(0));
+            return list;
+        }
+    }
+
+    public void FolderWritten(string folder)
+    {
+        lock (_gate)
+            Execute("DELETE FROM dirty_folders WHERE path = $p", ("$p", folder));
+    }
+
+    public void PostponeFolder(string folder, long volumeId, TimeSpan wait)
+    {
+        lock (_gate)
+            Execute("INSERT OR REPLACE INTO dirty_folders(path, volume_id, retry_after) VALUES($p, $v, $t)",
+                ("$p", folder), ("$v", volumeId), ("$t", Seconds() + (long)wait.TotalSeconds));
+    }
+
+    private void MarkDirtyLocked(string file, long volumeId)
+    {
+        var end = file.LastIndexOf('\\');
+        if (end > 0)
+            Execute("""
+                INSERT INTO dirty_folders(path, volume_id) VALUES($p, $v)
+                ON CONFLICT(path) DO UPDATE SET volume_id = $v, retry_after = 0
+                """, ("$p", file[..end]), ("$v", volumeId));
+    }
+
+    /// <summary>Bounds for an indexed search of everything below a folder: ']' follows '\' in the alphabet.</summary>
+    private static (string From, string To) Range(string folder)
+    {
+        folder = folder.TrimEnd('\\');
+        return (folder + "\\", folder + "]");
+    }
+
+    private static long Seconds() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
     // ---- events -----------------------------------------------------------
 
@@ -331,7 +477,17 @@ public sealed class Database : IDisposable
         r.IsDBNull(2) ? null : r.GetInt64(2),
         r.IsDBNull(3) ? null : r.GetInt64(3),
         r.GetInt64(4), r.GetInt64(5), r.GetString(6),
-        r.IsDBNull(7) ? null : r.GetString(7));
+        r.IsDBNull(7) ? null : r.GetString(7),
+        r.GetInt64(8) != 0);
+
+    private static List<FileRecord> ReadAll(SqliteCommand cmd)
+    {
+        using var r = cmd.ExecuteReader();
+        var list = new List<FileRecord>();
+        while (r.Read())
+            list.Add(Read(r));
+        return list;
+    }
 
     private long Count(string sql)
     {

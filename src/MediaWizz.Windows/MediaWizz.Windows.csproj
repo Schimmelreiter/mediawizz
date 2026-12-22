@@ -4,6 +4,9 @@
     <RootNamespace>MediaWizz.Windows</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="MediaInfo.Core.Native" Version="26.10.0" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\MediaWizz.Core\MediaWizz.Core.csproj" />
   </ItemGroup>
 </Project>

@@ -29,6 +29,7 @@ internal static class Native
     public const uint USN_REASON_RENAME_OLD_NAME = 0x00001000;
     public const uint USN_REASON_RENAME_NEW_NAME = 0x00002000;
     public const uint USN_REASON_BASIC_INFO_CHANGE = 0x00008000;
+    public const uint USN_REASON_HARD_LINK_CHANGE = 0x00010000;
     public const uint USN_REASON_CLOSE = 0x80000000;
 
     public const int THREAD_MODE_BACKGROUND_BEGIN = 0x00010000;
@@ -137,6 +138,35 @@ internal static class Native
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct IO_COUNTERS
+    {
+        public ulong ReadOperations;
+        public ulong WriteOperations;
+        public ulong OtherOperations;
+        public ulong ReadBytes;
+        public ulong WriteBytes;
+        public ulong OtherBytes;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetProcessIoCounters(IntPtr process, out IO_COUNTERS counters);
+
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetPriorityClass(IntPtr process, uint priority);
+
+    public const uint IDLE_PRIORITY_CLASS = 0x40;
+    public const uint PROCESS_MODE_BACKGROUND_BEGIN = 0x00100000;
+
+    /// <summary>Lets the Windows calls without long path support take long paths.</summary>
+    public static string LongPath(string path) =>
+        path.Length < 240 || path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path
+        : path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC" + path[1..]
+        : @"\\?\" + path;
 
     [DllImport("kernel32.dll")]
     public static extern IntPtr GetCurrentThread();

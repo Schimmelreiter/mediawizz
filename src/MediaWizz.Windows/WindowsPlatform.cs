@@ -164,12 +164,14 @@ public sealed class WindowsPlatform : IPlatform
 
     public long? FileReference(string physicalPath)
     {
-        using var handle = CreateFileW(physicalPath, FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+        using var handle = CreateFileW(LongPath(physicalPath), FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
         if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info))
             return null;
         return ((long)info.FileIndexHigh << 32) | info.FileIndexLow;
     }
+
+    public IMeasurer CreateMeasurer() => new MeasureClient(Path.Combine(AppContext.BaseDirectory, "MediaWizz.exe"));
 
     public IDisposable BackgroundMode() => new Background();
 
