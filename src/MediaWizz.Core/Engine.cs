@@ -91,6 +91,7 @@ public sealed partial class Engine
             await pipe;
             await home;
             StopMeasuring();
+            FinishFolders();
             _tagWork.Wait(TimeSpan.FromSeconds(20));
             lock (_gate)
                 db.AddEvent("service", null, "stopped");
@@ -187,6 +188,7 @@ public sealed partial class Engine
                 StartWalk(db, guid);
         }
         StartMeasuring(db);
+        WriteFoldersMeanwhile(db);
 
         if (DateTime.Now >= _nextBackup)
             DailyCare(db);

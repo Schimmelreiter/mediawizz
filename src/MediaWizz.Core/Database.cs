@@ -563,10 +563,11 @@ public sealed partial class Database : IDisposable
         }
     }
 
-    public void FolderWritten(string folder)
+    /// <summary>Takes the folder off the list of those to write. False when it was not on it any more.</summary>
+    public bool FolderWritten(string folder)
     {
         lock (_gate)
-            Execute("DELETE FROM dirty_folders WHERE path = $p", ("$p", folder));
+            return Execute("DELETE FROM dirty_folders WHERE path = $p", ("$p", folder)) > 0;
     }
 
     public void PostponeFolder(string folder, long volumeId, TimeSpan wait)

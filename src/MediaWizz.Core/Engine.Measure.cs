@@ -327,13 +327,63 @@ public sealed partial class Engine
         SyncTags(db, file, physical, emptyCounts: false, known.GetValueOrDefault(info.Name)?.Tags);
     }
 
-    private bool WriteFolders(Database db, long volumeId, string guid)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> _folderGates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task> _folderTasks = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A worker that checks a long film does not get to the folder files of its volume
+    /// before the film is through. A tag given or a file removed meanwhile would show
+    /// there much later, so those folders are written from here in the meantime.
+    /// </summary>
+    private void WriteFoldersMeanwhile(Database db)
     {
-        while (db.DirtyFolders(volumeId, MeasureBatch) is { Count: > 0 } folders)
+        foreach (var volume in _volumes.Where(v => v.Online && MayWork(v.Guid)))
+        {
+            lock (_gate)
+            {
+                if (!_measuring.TryGetValue(volume.Guid, out var work) || !work.Checking
+                    || (_folderTasks.TryGetValue(volume.Guid, out var running) && !running.IsCompleted))
+                    continue;
+            }
+            if (!_volumeIds.TryGetValue(volume.Guid, out var id) || db.DirtyFolders(id, 1).Count == 0)
+                continue;
+            var task = Task.Run(() =>
+            {
+                try
+                {
+                    WriteFolders(db, id, volume.Guid, wait: false);
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    if (!_stopping)
+                        _log.Error($"folder files on {volume.Mount}", e);
+                }
+            });
+            lock (_gate)
+                _folderTasks[volume.Guid] = task;
+        }
+    }
+
+    /// <summary>Lets the writes begun by <see cref="WriteFoldersMeanwhile"/> end.</summary>
+    private void FinishFolders()
+    {
+        Task[] tasks;
+        lock (_gate)
+            tasks = [.. _folderTasks.Values];
+        Task.WaitAll(tasks, TimeSpan.FromSeconds(10));
+    }
+
+    /// <summary>
+    /// Writes the folder files that are due. What MediaWizz wrote into a folder that
+    /// holds no media file any more is removed; the folder itself always stays.
+    /// </summary>
+    private bool WriteFolders(Database db, long volumeId, string guid, bool wait = true)
+    {
+        while (!_stopping && db.DirtyFolders(volumeId, MeasureBatch) is { Count: > 0 } folders)
         {
             foreach (var folder in folders)
             {
-                if (!WaitForTurn(guid))
+                if (wait ? !WaitForTurn(guid) : _stopping || !MayWork(guid))
                     return false;
                 LibraryPaths paths;
                 string name;
@@ -345,27 +395,32 @@ public sealed partial class Engine
                     list = _settings.Check is { Checksums: true, ChecksumSfv: true };
                 }
                 var physical = paths.ToPhysical(folder);
-                try
+                // One at a time per volume: the worker and the writer in between may meet at a folder.
+                lock (_folderGates.GetOrAdd(guid, _ => new object()))
                 {
-                    // Unmark first: a change during the write marks the folder again.
-                    db.FolderWritten(folder);
-                    if (physical is null || !Directory.Exists(physical))
+                    try
                     {
-                        TellFolder(folder); // gone: whoever keeps a list of the collection wants to know
-                        continue;
+                        // Unmark first: a change during the write marks the folder again.
+                        if (!db.FolderWritten(folder))
+                            continue; // written by the other one just now
+                        if (physical is null || !Directory.Exists(physical))
+                        {
+                            TellFolder(folder); // gone: whoever keeps a list of the collection wants to know
+                            continue;
+                        }
+                        if (name.Length > 0)
+                        {
+                            FolderFile.Save(Path.Combine(physical, name), db.ReportsIn(folder));
+                            TellFolder(folder);
+                        }
+                        if (list)
+                            SfvFile.Save(physical, db.ChecksumsIn(folder));
                     }
-                    if (name.Length > 0)
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
-                        FolderFile.Save(Path.Combine(physical, name), db.ReportsIn(folder));
-                        TellFolder(folder);
+                        _log.Warn($"{folder}: {e.Message}");
+                        db.PostponeFolder(folder, volumeId, TimeSpan.FromHours(1));
                     }
-                    if (list)
-                        SfvFile.Save(physical, db.ChecksumsIn(folder));
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    _log.Warn($"{folder}: {e.Message}");
-                    db.PostponeFolder(folder, volumeId, TimeSpan.FromHours(1));
                 }
             }
         }
