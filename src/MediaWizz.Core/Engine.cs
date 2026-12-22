@@ -146,7 +146,9 @@ public sealed class Engine
         if (now - _lastJournal >= JournalInterval)
         {
             _lastJournal = now;
-            foreach (var volume in _volumes.Where(v => MayWork(v.Guid)))
+            // A few kilobytes per volume, so this does not wait for a calm moment;
+            // otherwise a busy data drive would never report its new files.
+            foreach (var volume in _volumes.Where(v => v.Online && !_governor.UserPaused))
             {
                 try
                 {
