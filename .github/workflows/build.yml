@@ -23,6 +23,14 @@ jobs:
       - name: Test
         run: dotnet test tests/MediaWizz.Tests -c Release
 
+      - name: Explorer column
+        shell: pwsh
+        run: |
+          cmake -S src/MediaWizz.Shell -B build/shell -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/shell --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Publish
         shell: pwsh
         run: |
@@ -31,7 +39,7 @@ jobs:
             dotnet publish $project -c Release -r win-x64 --self-contained -o publish/MediaWizz -p:Version=$version
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          Copy-Item README.md, README.de.md publish/MediaWizz/
+          Copy-Item README.md, README.de.md, build/shell/Release/MediaWizzShell.dll publish/MediaWizz/
           Compress-Archive -Path publish/MediaWizz -DestinationPath "MediaWizz-$version-win-x64.zip"
 
       - uses: actions/upload-artifact@v4

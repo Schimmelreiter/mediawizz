@@ -1,0 +1,4 @@
+LIBRARY MediaWizzShell
+EXPORTS
+    DllCanUnloadNow     PRIVATE
+    DllGetClassObject   PRIVATE

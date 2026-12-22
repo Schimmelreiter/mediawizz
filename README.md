@@ -10,8 +10,8 @@ Planned, in this order:
 2. **Measure** (done): technical data per file, one hidden `.movie.yaml` per folder
 3. **Check** (done): playability (full decode), CRC32 in an NTFS stream, `.sfv` and database, bit-rot alarm, Explorer right-click
 4. **Home Assistant** (done): status over MQTT or webhook, commands
-5. **Tags** (this version): controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
-6. **Explorer column**: tags as a column and in the properties
+5. **Tags** (done): controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
+6. **Explorer column** (this version): tags as a column and in the properties
 7. **Review**: contact sheets and targeted previews
 
 ## What it does today
@@ -51,6 +51,7 @@ Everything specific to a collection is a setting, not code. The settings window 
 - **Load protection**: processor limit, read limit for other programs, calm period, quiet hours
 - **Home Assistant**: connection over MQTT or webhook
 - **Tags**: the tag vocabulary, where to store tags, `.nfo`
+- **Explorer**: tags as a column
 
 The service owns the settings file `mediawizz.yaml` in the data folder; the window asks the service to save. Editing the file by hand is fine while the service is stopped.
 
@@ -125,6 +126,14 @@ The media files themselves are never changed, and their dates stay. Tags also st
 
 The window opens from the Explorer menu (**Edit tags…**) for one or many files and folders. Typing filters the vocabulary, Enter ticks the highlighted match; a new word has to be added on purpose. The vocabulary itself is on the page **Tags** of the settings.
 
+### Explorer
+
+Explorer can show the tags in its column **Tags**, in the details pane and in the tool tip. The page **Explorer** of the settings switches that on for all users (with a prompt for an administrator), `mwz explorer on` does the same.
+
+A second setting makes the column appear in the details view by itself, for the current user: new folders get it by default, and it is added to the saved views in the collection and in video folders. All other saved views stay as they are. A copy of them is kept in `%LOCALAPPDATA%\MediaWizz` first.
+
+Technically this is a property handler (`MediaWizzShell.dll`) that reads the stream `xdg.tags` and passes everything else, like duration and resolution, on to the handler Windows brings along. While it is active, Explorer cannot edit the properties of video files: that would write into the files. What was registered before is saved and comes back with `mwz explorer off` or `mwz uninstall`. An update of Windows may restore its own handlers; the service notices at its next start.
+
 ### Home Assistant
 
 One of two ways, on the page **Home Assistant**:
@@ -173,6 +182,7 @@ mwz retag OLD NEW       rename a tag everywhere, or join it with another
 mwz find TAG            files with a tag
 mwz write-tags PATH     write the tags to all places again
 mwz import-tags PATH    take over tags from VideoTags, descript.ion or KDE
+mwz explorer            tags column in Explorer: on, off, show, hide, test FILE, restart
 mwz settings    path of the settings file in use
 mwz version
 ```
@@ -189,6 +199,7 @@ Commands and options are English. Messages are German on a German Windows and En
 | `src/MediaWizz.Windows` | Change journal, disk counters, priorities, pipe access rules |
 | `src/MediaWizz` | `MediaWizz.exe`: service, tray, settings window |
 | `src/mwz` | `mwz.exe`: command line |
+| `src/MediaWizz.Shell` | `MediaWizzShell.dll`: the Explorer column (C++, CMake, Visual Studio or MinGW-w64) |
 
 ## License
 

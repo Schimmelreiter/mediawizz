@@ -35,6 +35,7 @@ internal static class Program
                 "find" => await List(new PipeRequest("tags.find", Path: args.ElementAtOrDefault(1) ?? "")),
                 "import-tags" => await Tags(new PipeRequest("tags.import", Path: Path.GetFullPath(args.ElementAtOrDefault(1) ?? "."))),
                 "write-tags" => await Tags(new PipeRequest("tags.write", Path: Path.GetFullPath(args.ElementAtOrDefault(1) ?? "."))),
+                "explorer" => await Explorer(args.Skip(1).Select(a => a.ToLowerInvariant()).ToArray(), args.ElementAtOrDefault(2)),
                 "settings" => Print(DataLocation.SettingsFile(DataLocation.Resolve(Option(args, "--data"), WindowsPlatform.RegistryDataDirectory))),
                 "install" => Install(args, Option(args, "--data")),
                 "uninstall" => Uninstall(),
@@ -169,6 +170,49 @@ internal static class Program
         return response.Files is { Count: > 0 } ? 0 : Print(Text.Get("tags.none"));
     }
 
+    /// <summary>
+    /// explorer            state
+    /// explorer on|off     the column (administrator, for all users)
+    /// explorer show|hide  whether the details view shows it by itself (current user)
+    /// explorer test FILE  what the shell reports for a file
+    /// explorer restart    restart Explorer
+    /// </summary>
+    private static async Task<int> Explorer(string[] args, string? file)
+    {
+        switch (args.FirstOrDefault())
+        {
+            case null:
+                Print(Text.Get(ShellColumn.IsEnabled ? "explorer.on" : "explorer.off"));
+                return Print(Text.Get(ExplorerView.IsEnabled ? "explorer.shown" : "explorer.hidden"));
+            case "on" or "off" when !IsAdministrator():
+                return Fail(Text.Get("cli.admin"));
+            case "on":
+                ShellColumn.Enable(AppContext.BaseDirectory);
+                return Print(Text.Get("explorer.on") + Environment.NewLine + Text.Get("explorer.restart"));
+            case "off":
+                ShellColumn.Disable(AppContext.BaseDirectory);
+                return Print(Text.Get("explorer.off") + Environment.NewLine + Text.Get("explorer.restart"));
+            case "show":
+                var response = await Pipe.AskAsync(new PipeRequest("settings.get"), TimeSpan.FromSeconds(15));
+                if (response?.Settings is not { } settings)
+                    return Fail(Text.Get("cli.noservice"));
+                var (views, backup) = ExplorerView.Enable(settings.Roots);
+                return Print(Text.Get("explorer.views", views, backup) + Environment.NewLine + Text.Get("explorer.restart"));
+            case "hide":
+                ExplorerView.Disable();
+                return Print(Text.Get("explorer.hidden") + Environment.NewLine + Text.Get("explorer.restart"));
+            case "test" when file is not null:
+                var (tags, duration) = ShellColumn.Ask(Path.GetFullPath(file));
+                Print($"System.Keywords: {tags ?? "–"}");
+                return Print($"System.Media.Duration: {duration ?? "–"}");
+            case "restart":
+                ExplorerView.RestartExplorer();
+                return 0;
+            default:
+                return Fail(Text.Get("cli.usage"));
+        }
+    }
+
     private static readonly (string Verb, string Text, string Mode)[] ShellVerbs =
     [
         ("MediaWizz.Check", "shell.check", "check"),
@@ -248,6 +292,8 @@ internal static class Program
             Must(Sc("config", ServiceName, "binPath=", $"\"{exe}\" service", "start=", "delayed-auto"));
         Sc("description", ServiceName, "Checks, measures and tags media files in the background.");
         Sc("failure", ServiceName, "reset=", "86400", "actions=", "restart/60000/restart/60000/restart/600000");
+        if (ShellColumn.IsEnabled)
+            ShellColumn.Enable(folder); // with the library of this version
         Sc("start", ServiceName);
 
         AddShellMenu(exe);
@@ -266,6 +312,7 @@ internal static class Program
         Sc("stop", ServiceName);
         Sc("delete", ServiceName);
         RemoveShellMenu();
+        ShellColumn.Disable(AppContext.BaseDirectory);
         using (var run = Registry.LocalMachine.OpenSubKey(RunKey, writable: true))
             run?.DeleteValue("MediaWizz", throwOnMissingValue: false);
         return Print(Text.Get("cli.uninstalled", DataLocation.Resolve(null, WindowsPlatform.RegistryDataDirectory)));

@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using MediaWizz.Windows;
 using Word = MediaWizz.Tag; // every control has a Tag of its own
 
 namespace MediaWizz.App;
@@ -62,6 +63,8 @@ internal sealed class SettingsForm : Form
         RowHeadersWidth = 24,
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
     };
+    private readonly CheckBox _column = Box("explorer.column");
+    private readonly CheckBox _columnShown = Box("explorer.show");
     private readonly CheckBox _tagStream = Box("tags.stream");
     private readonly CheckBox _tagDescript = Box("tags.descript");
     private readonly ComboBox _nfo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
@@ -84,6 +87,7 @@ internal sealed class SettingsForm : Form
         tabs.TabPages.Add(Page("settings.load", LoadPage()));
         tabs.TabPages.Add(Page("ha.tab", HomeAssistantPage()));
         tabs.TabPages.Add(Page("settings.tags", Tags()));
+        tabs.TabPages.Add(Page("explorer.tab", ExplorerPage()));
 
         var save = new Button { Text = MediaWizz.Text.Get("settings.save"), AutoSize = true };
         var cancel = new Button { Text = MediaWizz.Text.Get("settings.cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
@@ -327,6 +331,63 @@ internal sealed class SettingsForm : Form
         return grid;
     }
 
+    private Control ExplorerPage()
+    {
+        var grid = Grid(1);
+        grid.Controls.Add(new Label { Text = MediaWizz.Text.Get("explorer.help"), AutoSize = true, MaximumSize = new Size(820, 0), Margin = new Padding(3, 3, 3, 10) });
+        grid.Controls.Add(_column);
+        _columnShown.Margin = new Padding(24, 3, 3, 3);
+        grid.Controls.Add(_columnShown);
+        _column.Checked = ShellColumn.IsEnabled;
+        _columnShown.Checked = ExplorerView.IsEnabled;
+        _columnShown.Enabled = _column.Checked;
+        _column.CheckedChanged += (_, _) =>
+        {
+            _columnShown.Enabled = _column.Checked;
+            if (!_column.Checked)
+                _columnShown.Checked = false;
+        };
+        return grid;
+    }
+
+    /// <summary>The column is for all users and needs an administrator, so mwz does that with a prompt of Windows. Null when all went well.</summary>
+    private async Task<string?> ApplyExplorerAsync(IReadOnlyCollection<string> roots)
+    {
+        var changed = false;
+        try
+        {
+            if (_column.Checked != ShellColumn.IsEnabled)
+            {
+                var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "mwz.exe"), ["explorer", _column.Checked ? "on" : "off"])
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+                };
+                using var process = System.Diagnostics.Process.Start(start)!;
+                await process.WaitForExitAsync();
+                if (_column.Checked != ShellColumn.IsEnabled)
+                    return MediaWizz.Text.Get("explorer.failed", process.ExitCode);
+                changed = true;
+            }
+            if (_columnShown.Checked != ExplorerView.IsEnabled)
+            {
+                if (_columnShown.Checked)
+                    await Task.Run(() => ExplorerView.Enable(roots));
+                else
+                    ExplorerView.Disable();
+                changed = true;
+            }
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return MediaWizz.Text.Get("explorer.failed", e.Message);
+        }
+        if (changed && MessageBox.Show(this, MediaWizz.Text.Get("explorer.restart.ask"), "MediaWizz", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            await Task.Run(ExplorerView.RestartExplorer);
+        return null;
+    }
+
     private async Task SuggestAsync()
     {
         var response = await Pipe.AskAsync(new PipeRequest("tags.suggest"), TimeSpan.FromSeconds(60));
@@ -524,6 +585,11 @@ internal sealed class SettingsForm : Form
             return;
         }
         MediaWizz.Text.Use(settings.Language);
+        if (await ApplyExplorerAsync(settings.Roots) is { } problem)
+        {
+            _message.Text = problem;
+            return;
+        }
         Close();
     }
 

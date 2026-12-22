@@ -80,8 +80,20 @@ internal static class Program
         var dataDirectory = DataLocation.Resolve(data, WindowsPlatform.RegistryDataDirectory);
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddWindowsService(o => o.ServiceName = "MediaWizz");
-        builder.Services.AddSingleton(new Engine(new WindowsPlatform(), dataDirectory,
-            new Log(DataLocation.LogDirectory(dataDirectory))));
+        var log = new Log(DataLocation.LogDirectory(dataDirectory));
+        try
+        {
+            if (ShellColumn.NeedsRepair())
+            {
+                ShellColumn.Enable(AppContext.BaseDirectory);
+                log.Info("Explorer column registered again");
+            }
+        }
+        catch (Exception e)
+        {
+            log.Error("Explorer column", e);
+        }
+        builder.Services.AddSingleton(new Engine(new WindowsPlatform(), dataDirectory, log));
         builder.Services.AddHostedService<Worker>();
         builder.Build().Run();
     }

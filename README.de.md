@@ -10,8 +10,8 @@ Geplant, in dieser Reihenfolge:
 2. **Vermessen** (fertig): technische Daten je Datei, eine versteckte `.movie.yaml` pro Ordner
 3. **Prüfen** (fertig): Abspielbarkeit (vollständiges Dekodieren), CRC32 im NTFS-Stream, in `.sfv` und Datenbank, Alarm bei schleichenden Bitfehlern, Explorer-Rechtsklick
 4. **Home Assistant** (fertig): Status per MQTT oder Webhook, Befehle
-5. **Tags** (diese Version): fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
-6. **Explorer-Spalte**: Tags als Spalte und in den Eigenschaften
+5. **Tags** (fertig): fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
+6. **Explorer-Spalte** (diese Version): Tags als Spalte und in den Eigenschaften
 7. **Sichten**: Kontaktbögen und gezielte Vorschauen
 
 ## Was es heute kann
@@ -51,6 +51,7 @@ Alles, was eine bestimmte Sammlung betrifft, ist Einstellung und nicht Programmc
 - **Lastschutz**: Prozessorgrenze, Lesegrenze für andere Programme, ruhige Phase, Ruhezeiten
 - **Home Assistant**: Verbindung über MQTT oder Webhook
 - **Tags**: der Tag-Wortschatz, Ablage der Tags, `.nfo`
+- **Explorer**: Tags als Spalte
 
 Die Einstellungsdatei `mediawizz.yaml` im Datenordner gehört dem Dienst; das Fenster bittet den Dienst ums Speichern. Von Hand bearbeiten geht, solange der Dienst gestoppt ist.
 
@@ -125,6 +126,14 @@ Die Mediendateien selbst werden nie verändert, ihre Zeitstempel bleiben. Die Ta
 
 Das Fenster öffnet sich über das Explorer-Menü (**Tags bearbeiten…**), für eine oder viele Dateien und Ordner. Tippen filtert den Wortschatz, Enter hakt den markierten Treffer an; ein neues Wort muss man ausdrücklich aufnehmen. Der Wortschatz selbst steht in den Einstellungen auf der Seite **Tags**.
 
+### Explorer
+
+Der Explorer kann die Tags in seiner Spalte **Markierungen**, im Detailbereich und im Infotext zeigen. Die Seite **Explorer** der Einstellungen schaltet das für alle Benutzer ein (mit Abfrage eines Administrators), `mwz explorer on` tut dasselbe.
+
+Eine zweite Einstellung lässt die Spalte in der Detailansicht von selbst erscheinen, für den angemeldeten Benutzer: Neue Ordner bekommen sie von vornherein, und sie wird in den gespeicherten Ansichten der Sammlung und von Videoordnern ergänzt. Alle anderen gespeicherten Ansichten bleiben, wie sie sind. Vorher wird eine Kopie in `%LOCALAPPDATA%\MediaWizz` abgelegt.
+
+Technisch ist das ein Eigenschaftshandler (`MediaWizzShell.dll`), der den Stream `xdg.tags` liest und alles andere wie Dauer und Auflösung an den Handler von Windows weiterreicht. Solange er aktiv ist, kann der Explorer Eigenschaften von Videodateien nicht bearbeiten: Das würde in die Dateien schreiben. Was vorher eingetragen war, wird gesichert und kommt mit `mwz explorer off` oder `mwz uninstall` zurück. Ein Windows-Update kann seine eigenen Handler wiederherstellen; der Dienst bemerkt das beim nächsten Start.
+
 ### Home Assistant
 
 Einer von zwei Wegen, auf der Seite **Home Assistant**:
@@ -173,6 +182,7 @@ mwz retag ALT NEU       ein Tag überall umbenennen oder mit einem anderen verei
 mwz find TAG            Dateien mit einem Tag
 mwz write-tags PFAD     Tags erneut an alle Stellen schreiben
 mwz import-tags PFAD    Tags aus VideoTags, descript.ion oder KDE übernehmen
+mwz explorer            Tag-Spalte im Explorer: on, off, show, hide, test DATEI, restart
 mwz settings    Pfad der verwendeten Einstellungsdatei
 mwz version
 ```

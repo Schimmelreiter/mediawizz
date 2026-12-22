@@ -92,6 +92,8 @@ public static class TagClient
                 }
             }
         });
+        if (ShellColumn.IsEnabled)
+            await Task.Run(() => ShellColumn.Refresh(FilesOf(paths).Take(1000)));
         return (count, error);
     }
 }

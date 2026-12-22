@@ -150,6 +150,11 @@ public static class Text
               find TAG               List the files with a tag
               write-tags PATH        Write the tags to all places again, e.g. missing movie.nfo files
               import-tags PATH       Take over tags from VideoTags, descript.ion or KDE
+              explorer               State of the tags column in Explorer
+              explorer on|off        Offer the column (administrator)
+              explorer show|hide     Show it in the details view by itself
+              explorer test FILE     What Explorer gets to see for a file
+              explorer restart       Restart Explorer
               settings               Show the settings file in use
               install [--data DIR] [--protect]
                                      Register the service and the tray (administrator)
@@ -258,6 +263,19 @@ public static class Text
         ["tags.outside"] = "Not part of the collection: the tags are kept with the file only.",
         ["tags.outside.some"] = "{0:N0} of them are not part of the collection: their tags are kept with the file only.",
         ["tags.nostream"] = "{0}: the tags could not be stored ({1}). Only NTFS drives can hold them.",
+        ["explorer.tab"] = "Explorer",
+        ["explorer.column"] = "Show tags in Explorer (column “Tags”, details pane, tool tip)",
+        ["explorer.show"] = "Show the column by itself in the details view",
+        ["explorer.help"] = "The first setting is for all users and needs an administrator. The second is for the current user: new folders get the column by default, and it is added to the saved views in the collection and in video folders. A copy of all views is kept in %LOCALAPPDATA%\\MediaWizz. Tags are edited with “Edit tags…”; in Explorer they can only be read.",
+        ["explorer.on"] = "Tags in Explorer: on",
+        ["explorer.off"] = "Tags in Explorer: off",
+        ["explorer.shown"] = "Column in the details view: shown by itself",
+        ["explorer.hidden"] = "Column in the details view: only when chosen",
+        ["explorer.views"] = "Column added to {0:N0} saved views. Previous state: {1}",
+        ["explorer.restart"] = "Explorer notices this after a restart (mwz explorer restart, or sign out and in).",
+        ["explorer.restart.ask"] = "Explorer notices this only after a restart. Its open windows will close. Restart it now?",
+        ["explorer.failed"] = "Explorer could not be set up: {0}",
+        ["explorer.videotags"] = "VideoTags is still registered. Please uninstall it first.",
         ["held.Offline"] = "offline",
     };
 
@@ -362,6 +380,11 @@ public static class Text
               find TAG               Listet die Dateien mit einem Tag
               write-tags PFAD        Schreibt die Tags erneut an alle Stellen, z. B. fehlende movie.nfo
               import-tags PFAD       Übernimmt Tags aus VideoTags, descript.ion oder KDE
+              explorer               Zustand der Tag-Spalte im Explorer
+              explorer on|off        Bietet die Spalte an (Administrator)
+              explorer show|hide     Zeigt sie in der Detailansicht von selbst
+              explorer test DATEI    Was der Explorer zu einer Datei zu sehen bekommt
+              explorer restart       Startet den Explorer neu
               settings               Zeigt die verwendete Einstellungsdatei
               install [--data DIR] [--protect]
                                      Richtet Dienst und Tray ein (Administrator)
@@ -470,6 +493,19 @@ public static class Text
         ["tags.outside"] = "Nicht in der Sammlung: Die Tags stehen nur an der Datei selbst.",
         ["tags.outside.some"] = "{0:N0} davon sind nicht in der Sammlung: Ihre Tags stehen nur an der Datei selbst.",
         ["tags.nostream"] = "{0}: Die Tags ließen sich nicht speichern ({1}). Das geht nur auf NTFS-Laufwerken.",
+        ["explorer.tab"] = "Explorer",
+        ["explorer.column"] = "Tags im Explorer anzeigen (Spalte „Markierungen“, Detailbereich, Infotext)",
+        ["explorer.show"] = "Spalte in der Detailansicht von selbst zeigen",
+        ["explorer.help"] = "Die erste Einstellung gilt für alle Benutzer und braucht einen Administrator. Die zweite gilt nur für den angemeldeten Benutzer: Neue Ordner bekommen die Spalte von vornherein, und sie wird in den gespeicherten Ansichten der Sammlung und von Videoordnern ergänzt. Eine Kopie aller Ansichten liegt dann in %LOCALAPPDATA%\\MediaWizz. Bearbeitet werden Tags mit „Tags bearbeiten…“, im Explorer sind sie nur lesbar.",
+        ["explorer.on"] = "Tags im Explorer: an",
+        ["explorer.off"] = "Tags im Explorer: aus",
+        ["explorer.shown"] = "Spalte in der Detailansicht: erscheint von selbst",
+        ["explorer.hidden"] = "Spalte in der Detailansicht: nur wenn man sie auswählt",
+        ["explorer.views"] = "Spalte in {0:N0} gespeicherten Ansichten ergänzt. Bisheriger Stand: {1}",
+        ["explorer.restart"] = "Der Explorer merkt das erst nach einem Neustart (mwz explorer restart, oder ab- und wieder anmelden).",
+        ["explorer.restart.ask"] = "Der Explorer merkt das erst nach einem Neustart. Seine offenen Fenster schließen sich dabei. Jetzt neu starten?",
+        ["explorer.failed"] = "Der Explorer ließ sich nicht einrichten: {0}",
+        ["explorer.videotags"] = "VideoTags ist noch eingerichtet. Bitte erst deinstallieren.",
         ["held.Offline"] = "nicht erreichbar",
     };
 }

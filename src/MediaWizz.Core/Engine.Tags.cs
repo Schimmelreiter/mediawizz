@@ -170,6 +170,8 @@ public sealed partial class Engine
                 }
             }
             Store(db, changes);
+            if (changes.Count <= 500)
+                _tagWork.Wait(TimeSpan.FromSeconds(10)); // the window tells Explorer to read the files again
             return new PipeResponse(true, Count: changes.Count, Words: add);
         }
     }
