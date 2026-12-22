@@ -29,7 +29,7 @@ public sealed record FileRecord(
 /// </summary>
 public sealed partial class Database : IDisposable
 {
-    public const int SchemaVersion = 8;
+    public const int SchemaVersion = 11;
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
 
@@ -191,6 +191,38 @@ public sealed partial class Database : IDisposable
                 COMMIT;
                 """);
         }
+        if (version < 9)
+        {
+            // Bitrates MediaInfo worked out over a duration of next to nothing: measured once more.
+            Execute("""
+                BEGIN;
+                UPDATE files SET state = 'new', retry_after = 0
+                    WHERE state NOT IN ('deleted', 'new') AND report IS NOT NULL AND measure_error IS NULL AND json_valid(report)
+                        AND json_extract(report, '$.bitrateKbit') > 1000000;
+                PRAGMA user_version = 9;
+                COMMIT;
+                """);
+        }
+        if (version is 8 or 9 or 10)
+        {
+            // Versions 0.6.6 and 0.6.7 took the duration of DVD files from ffprobe, which is not to
+            // be relied on there. What they measured of that kind is measured once more.
+            Execute("""
+                UPDATE files SET state = 'new', retry_after = 0
+                    WHERE state NOT IN ('deleted', 'new') AND report LIKE '%"container":"MPEG-PS"%' AND json_valid(report)
+                        AND json_extract(report, '$.duration') > 0
+                        AND measured >= (SELECT min(time) FROM events WHERE kind = 'service'
+                            AND (detail LIKE 'started 0.6.6%' OR detail LIKE 'started 0.6.7%'));
+                """);
+            // There the step before had no effect: the files got their old reports back from the folder files.
+            Execute("""
+                UPDATE files SET state = 'new', retry_after = 0
+                    WHERE state NOT IN ('deleted', 'new') AND report IS NOT NULL AND measure_error IS NULL AND json_valid(report)
+                        AND json_extract(report, '$.bitrateKbit') > 1000000;
+                """);
+        }
+        if (version < 11)
+            Execute("PRAGMA user_version = 11;");
     }
 
     // ---- volumes ----------------------------------------------------------

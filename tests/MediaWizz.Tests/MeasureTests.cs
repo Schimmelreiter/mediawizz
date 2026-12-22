@@ -269,6 +269,7 @@ public class ProbeReportTests
     [InlineData("""{"format":{"format_name":"mp3","duration":"1.0"},"streams":[]}""")]
     [InlineData("{}")]
     [InlineData("[]")]
+    [InlineData("""{"format":{"format_name":"jpeg_pipe"},"streams":[{"codec_type":"video","codec_name":"mjpeg","width":720,"height":480}]}""")]
     public void Nothing_playable_is_an_error(string json) => Assert.NotNull(ProbeReport.Parse(json).Error);
 }
 
@@ -314,6 +315,37 @@ public sealed class UnreadableTests : IDisposable
 
 public class ReportQualityTests
 {
+    [Fact]
+    public void Not_every_duration_of_ffprobe_is_trusted()
+    {
+        // A DVD file: the time stamps start anew inside it, and 295 MB become a film of 25 hours.
+        Assert.False(ProbeReport.TrustsDuration("MPEG-PS", 92242.5, 295_000_000));
+        Assert.False(ProbeReport.TrustsDuration("MPEG-PS", 1600.7, 1_074_000_000));
+        // A recording as a transport stream, and one whose stamps ran over.
+        Assert.True(ProbeReport.TrustsDuration("MPEG-TS", 199.9, 13_932_248));
+        Assert.False(ProbeReport.TrustsDuration("MPEG-TS", 95_643, 13_932_248));
+        // Stated by the container: taken as it is, also for a file that was cut short.
+        Assert.True(ProbeReport.TrustsDuration("AVI", 5400, 10_000_000));
+        Assert.True(ProbeReport.TrustsDuration("Windows Media", 60, 5_000_000));
+        Assert.False(ProbeReport.TrustsDuration("m4v", 60, 5_000_000));
+        Assert.False(ProbeReport.TrustsDuration("AVI", 0, 5));
+        Assert.False(ProbeReport.TrustsDuration("AVI", null, 5));
+    }
+
+    [Fact]
+    public void A_bitrate_over_no_time_is_dropped()
+    {
+        const string json = """
+            {"media":{"track":[
+              {"@type":"General","Format":"MPEG-PS","Duration":"0.000","OverallBitRate":"1169126990000"},
+              {"@type":"Video","Format":"MPEG Video","Format_Version":"2","Width":"720","Height":"480"}]}}
+            """;
+        var report = MediaInfoReport.Parse(json);
+        Assert.Null(report.BitrateKbit);
+        Assert.Equal(0, report.Duration);
+        Assert.False(report.IsComplete());
+    }
+
     [Fact]
     public void Knows_what_is_worth_a_second_opinion()
     {

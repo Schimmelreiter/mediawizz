@@ -152,6 +152,8 @@ public static class MediaInfoReport
             report.Container = Str(g, "Format");
             report.Duration = Round(Num(g, "Duration"), 1);
             report.BitrateKbit = Kbit(Num(g, "OverallBitRate"));
+            if (report.BitrateKbit > 1_000_000)
+                report.BitrateKbit = null; // worked out over a duration of next to nothing
             report.Truncated = IsTruncated(g);
         }
         if (video is { } v)
@@ -288,7 +290,9 @@ public static class ProbeReport
             report.BitrateKbit = Kbit(totalBits);
         }
         JsonElement? video = null;
-        if (root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
+        // A picture is no film, whatever the name of the file says.
+        var picture = report.Container is "image2" or "gif" || report.Container?.EndsWith("_pipe", StringComparison.Ordinal) == true;
+        if (!picture && root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
         {
             foreach (var stream in streams.EnumerateArray())
             {
@@ -346,6 +350,24 @@ public static class ProbeReport
             report.Error = "not a known media format";
         return report;
     }
+
+    /// <summary>
+    /// Whether the duration ffprobe gives for a container can be relied on. Where the
+    /// container states none, ffprobe takes the first and the last time stamp, or
+    /// guesses from the bitrate. A duration that is too long would make every later
+    /// check call the file cut short, so a doubtful one is better not known.
+    /// </summary>
+    public static bool TrustsDuration(string? container, double? duration, long size) => container switch
+    {
+        _ when !(duration > 0) => false,
+        // The stamps start anew between the parts of a DVD.
+        "MPEG-PS" => false,
+        // One recording without a break as a rule; a stamp that runs over makes it a day longer.
+        "MPEG-TS" => size * 8.0 / duration!.Value >= 64_000,
+        // Bare streams know no time at all.
+        "mpegvideo" or "m4v" or "h263" or "h264" or "hevc" or "vc1" or "avs2" or "avs3" => false,
+        _ => true,
+    };
 
     /// <summary>A cover picture inside the file is no video.</summary>
     private static bool IsPicture(JsonElement stream) =>

@@ -47,13 +47,26 @@ public sealed partial class Engine
     }
 
     /// <summary>The second opinion on a file; null when there is no ffprobe or it cannot read the file either.</summary>
-    private FileReport? Probe(string physical)
+    private FileReport? Probe(string physical, long size)
     {
         if (Ffprobe() is not { } program || _platform.Probe(program, physical, ProbeLimit) is not { } json)
             return null;
         try
         {
-            return ProbeReport.Parse(json) is { Error: null } report ? report : null;
+            if (ProbeReport.Parse(json) is not { Error: null } report)
+                return null;
+            if (!ProbeReport.TrustsDuration(report.Container, report.Duration, size))
+            {
+                report.Duration = null;
+                report.BitrateKbit = null;
+                if (report.Video is { BitrateEstimated: true } video)
+                {
+                    video.BitrateKbit = null;
+                    video.BitrateEstimated = false;
+                    video.BitsPerPixel = null;
+                }
+            }
+            return report;
         }
         catch (JsonException)
         {
@@ -207,8 +220,10 @@ public sealed partial class Engine
             return;
         }
 
-        // A report without a result or without a duration is not taken over: the file gets another try.
-        if (known.TryGetValue(info.Name, out var kept) && kept.Measured is not null && kept.IsComplete()
+        // Only for a file the database has no report of yet: one that is to be measured again
+        // must not get its old report back from the folder file. And a report without a result
+        // or without a duration is not taken over either: the file gets another try.
+        if (!file.Measured && known.TryGetValue(info.Name, out var kept) && kept.Measured is not null && kept.IsComplete()
             && kept.Fits(file.Size, file.ModifiedTicks))
         {
             var brought = kept.Tags;
@@ -225,7 +240,7 @@ public sealed partial class Engine
         // What the measuring program never finished with goes to the second opinion right away.
         var asked = report is null && before is "no result within the time limit" or "the file crashes the measuring program";
         if (asked)
-            report = Probe(physical);
+            report = Probe(physical, file.Size);
         if (report is null)
         {
             string? failure = null;
@@ -254,12 +269,22 @@ public sealed partial class Engine
                 // MediaInfo gives up on some files that play well, hangs on a few, finds no duration in
                 // others, and names things that are no media at all (an archive, a container without
                 // tracks). ffprobe may know better.
-                var second = asked ? null : Probe(physical);
+                var second = asked ? null : Probe(physical, file.Size);
                 if (second is not null && report is { Error: null } && report.HasTracks())
                 {
                     // MediaInfo knows more about the tracks; only what it lacks is filled in.
-                    report.Duration = second.Duration > 0 ? second.Duration : report.Duration;
-                    report.BitrateKbit ??= second.BitrateKbit;
+                    if (second.Duration > 0)
+                    {
+                        report.Duration = second.Duration;
+                        // What MediaInfo worked out per second rested on a duration it did not have.
+                        report.BitrateKbit = second.BitrateKbit ?? report.BitrateKbit;
+                        if (report.Video is { } mine && second.Video is { } theirs && (mine.BitrateEstimated || mine.BitrateKbit is null))
+                        {
+                            mine.BitrateKbit = theirs.BitrateKbit;
+                            mine.BitrateEstimated = theirs.BitrateEstimated;
+                            mine.BitsPerPixel = theirs.BitsPerPixel;
+                        }
+                    }
                 }
                 else if (second is not null)
                 {
