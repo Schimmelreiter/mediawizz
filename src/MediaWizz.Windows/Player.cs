@@ -64,11 +64,15 @@ internal sealed class Player : IPlayer
             var command = new StringBuilder($"\"{ffmpeg}\" -hide_banner -nostdin -v error -threads {threads} -i fd: "
                 + $"-map 0:V? {(audio ? "-map 0:a? " : "")}-max_error_rate 1 -fps_mode passthrough -progress pipe:1 -stats_period 0.1 -f null -");
             if (!CreateProcessW(ffmpeg, command, IntPtr.Zero, IntPtr.Zero, true,
-                    EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | IDLE_PRIORITY_CLASS,
+                    EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS,
                     IntPtr.Zero, null, ref startup, out var info))
                 throw new Win32Exception();
             _process = new SafeProcessHandle(info.hProcess, true);
             Helpers.Adopt(info.hProcess);
+            // Below everything the user runs, but not "idle": Windows confines idle programs to the
+            // efficiency cores, where a large collection would take months.
+            var full = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = 1, StateMask = 0 };
+            SetProcessInformation(info.hProcess, ProcessPowerThrottling, ref full, Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
             var veryLow = 0;
             NtSetInformationProcess(info.hProcess, ProcessIoPriority, ref veryLow, sizeof(int));
             ResumeThread(info.hThread);

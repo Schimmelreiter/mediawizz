@@ -164,6 +164,7 @@ internal static class Native
     public static extern bool SetPriorityClass(IntPtr process, uint priority);
 
     public const uint IDLE_PRIORITY_CLASS = 0x40;
+    public const uint BELOW_NORMAL_PRIORITY_CLASS = 0x4000;
     public const uint PROCESS_MODE_BACKGROUND_BEGIN = 0x00100000;
 
     // ---- starting ffmpeg ---------------------------------------------------
@@ -270,6 +271,17 @@ internal static class Native
 
     [DllImport("kernel32.dll")]
     public static extern bool TerminateProcess(IntPtr process, uint code);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_POWER_THROTTLING_STATE
+    {
+        public uint Version, ControlMask, StateMask;
+    }
+
+    public const int ProcessPowerThrottling = 4;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetProcessInformation(IntPtr process, int kind, ref PROCESS_POWER_THROTTLING_STATE state, int size);
 
     [DllImport("ntdll.dll")]
     public static extern int NtSuspendProcess(IntPtr process);

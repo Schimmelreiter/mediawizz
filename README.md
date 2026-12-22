@@ -86,7 +86,7 @@ check:
   checksum_sfv: true        # .sfv per folder
   verify_after_days: 180    # 0: never
   ffmpeg: D:\Tools\ffmpeg.exe
-  threads: 4
+  threads: 6
 ```
 
 [ffmpeg](https://ffmpeg.org) is not included; version 6.1 or later is needed. Without a path MediaWizz searches its own folder and PATH. A complete check reads every byte once: expect days to weeks for a large collection. It pauses and resumes with the load protection.

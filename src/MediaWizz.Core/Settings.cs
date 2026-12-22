@@ -75,7 +75,7 @@ public sealed class CheckSettings
     public string Ffmpeg { get; set; } = "";
 
     /// <summary>Processor threads per file being played.</summary>
-    public int Threads { get; set; } = 4;
+    public int Threads { get; set; } = 6;
 }
 
 public sealed class Settings
