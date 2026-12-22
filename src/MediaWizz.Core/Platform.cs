@@ -65,7 +65,7 @@ public interface IPlatform
     Stream OpenShared(string physicalPath);
 
     /// <summary>Lets ffmpeg play a file as fast as it can, without output.</summary>
-    IPlayer StartPlayer(string ffmpeg, string physicalPath, int threads, DecodeLog log);
+    IPlayer StartPlayer(string ffmpeg, string physicalPath, int threads, bool audio, DecodeLog log);
 
     /// <summary>Text of a named NTFS stream, or null.</summary>
     string? ReadStream(string physicalPath, string name);

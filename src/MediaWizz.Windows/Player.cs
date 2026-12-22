@@ -23,7 +23,7 @@ internal sealed class Player : IPlayer
     private bool _suspended;
     private long _read;
 
-    public Player(string ffmpeg, string file, int threads, DecodeLog log)
+    public Player(string ffmpeg, string file, int threads, bool audio, DecodeLog log)
     {
         var inherit = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<SECURITY_ATTRIBUTES>(), bInheritHandle = 1 };
         var attributes = Marshal.AllocHGlobal(inherit.nLength);
@@ -62,7 +62,7 @@ internal sealed class Player : IPlayer
                 lpAttributeList = list,
             };
             var command = new StringBuilder($"\"{ffmpeg}\" -hide_banner -nostdin -v error -threads {threads} -i fd: "
-                + "-map 0:V? -map 0:a? -fps_mode passthrough -progress pipe:1 -stats_period 0.1 -f null -");
+                + $"-map 0:V? {(audio ? "-map 0:a? " : "")}-max_error_rate 1 -fps_mode passthrough -progress pipe:1 -stats_period 0.1 -f null -");
             if (!CreateProcessW(ffmpeg, command, IntPtr.Zero, IntPtr.Zero, true,
                     EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | IDLE_PRIORITY_CLASS,
                     IntPtr.Zero, null, ref startup, out var info))

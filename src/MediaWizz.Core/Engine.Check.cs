@@ -126,6 +126,17 @@ public sealed partial class Engine
                     db.Postpone(file, TimeSpan.FromMinutes(15)); // interrupted for too long; from the start later
                 return;
             }
+            // ffmpeg gives up altogether when only the sound is beyond repair. Then the picture gets a chance of its own.
+            if (played?.Result == PlayState.Unplayable && report.Video is not null && report.Audio.Count > 0 && file.Size > 0
+                && ReadThrough(physical, task with { Checksum = false }, settings, ffmpeg, report, guid, work, out var silent, out _, audio: false)
+                && silent is not null && silent.Result != PlayState.Unplayable)
+            {
+                silent.Result = PlayState.Damaged;
+                silent.Messages = [.. played.Messages, .. silent.Messages];
+                silent.Errors += played.Errors;
+                silent.Spots = Math.Max(1, silent.Spots);
+                played = silent;
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
@@ -158,7 +169,7 @@ public sealed partial class Engine
 
     /// <summary>Plays and reads the file at the same time. False: given up because of a long pause or a stop.</summary>
     private bool ReadThrough(string physical, CheckTask task, CheckSettings settings, string? ffmpeg, FileReport report,
-        string guid, Measuring work, out CheckReport? played, out string? crc)
+        string guid, Measuring work, out CheckReport? played, out string? crc, bool audio = true)
     {
         played = null;
         crc = null;
@@ -168,7 +179,7 @@ public sealed partial class Engine
             played = new CheckReport { Time = Database.Now(), Result = PlayState.Unplayable, Messages = ["0 bytes"] };
 
         using var stream = task.Checksum ? _platform.OpenShared(physical) : null;
-        using var player = play ? _platform.StartPlayer(ffmpeg!, physical, settings.Threads, log) : null;
+        using var player = play ? _platform.StartPlayer(ffmpeg!, physical, settings.Threads, audio, log) : null;
         work.Player = player;
         var hash = new Crc32();
         var buffer = ArrayPool<byte>.Shared.Rent(Block);

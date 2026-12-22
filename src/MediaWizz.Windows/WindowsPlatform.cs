@@ -190,7 +190,8 @@ public sealed class WindowsPlatform : IPlatform
     public Stream OpenShared(string physicalPath) =>
         new FileStream(physicalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
 
-    public IPlayer StartPlayer(string ffmpeg, string physicalPath, int threads, DecodeLog log) => new Player(ffmpeg, physicalPath, threads, log);
+    public IPlayer StartPlayer(string ffmpeg, string physicalPath, int threads, bool audio, DecodeLog log) =>
+        new Player(ffmpeg, physicalPath, threads, audio, log);
 
     public string? ReadStream(string physicalPath, string name)
     {
