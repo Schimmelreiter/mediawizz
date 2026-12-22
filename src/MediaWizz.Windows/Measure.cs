@@ -68,7 +68,9 @@ internal sealed class MeasureClient(string program) : IMeasurer
             StandardInputEncoding = new UTF8Encoding(false),
             StandardOutputEncoding = new UTF8Encoding(false),
         };
-        return Process.Start(info) ?? throw new InvalidOperationException(program);
+        var process = Process.Start(info) ?? throw new InvalidOperationException(program);
+        Helpers.Adopt(process.Handle);
+        return process;
     }
 
     private static long Reads(Process? process)

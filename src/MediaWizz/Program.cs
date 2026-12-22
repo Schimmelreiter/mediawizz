@@ -9,6 +9,7 @@ namespace MediaWizz.App;
 /// MediaWizz.exe service   – the Windows service (started by Windows)
 /// MediaWizz.exe tray      – the tray icon (default, started at sign-in)
 /// MediaWizz.exe settings  – only the settings window
+/// MediaWizz.exe check X   – asks the service to check a file or folder (Explorer menu)
 /// MediaWizz.exe measure   – helper of the service that reads technical data
 /// The command line tool is mwz.exe.
 /// </summary>
@@ -25,6 +26,9 @@ internal static class Program
             case "service":
                 RunService(data);
                 return 0;
+            case "check":
+                Text.Use(null);
+                return Check(args.ElementAtOrDefault(1));
             case "measure":
                 return MeasureServer.Run();
             case "settings":
@@ -49,6 +53,18 @@ internal static class Program
     {
         var i = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
         return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    /// <summary>Silent when all is well: the tray icon reports the result. Only a refusal is shown.</summary>
+    private static int Check(string? path)
+    {
+        // "%1" of a drive root arrives as E:\" because the backslash escapes the quote.
+        var response = Pipe.AskAsync(new PipeRequest("check", Path: path?.TrimEnd('"')), TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+        if (response is { Ok: true })
+            return 0;
+        ApplicationConfiguration.Initialize();
+        MessageBox.Show(response?.Error ?? Text.Get("cli.noservice"), "MediaWizz", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return 1;
     }
 
     private static void RunService(string? data)

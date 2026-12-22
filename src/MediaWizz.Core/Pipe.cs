@@ -6,7 +6,10 @@ using System.Text.Json.Serialization;
 namespace MediaWizz;
 
 /// <summary>A request from the tray or the command line to the service.</summary>
-public sealed record PipeRequest(string Command, Settings? Settings = null);
+public sealed record PipeRequest(string Command, Settings? Settings = null, string? Path = null);
+
+/// <summary>Something the tray should tell the user once.</summary>
+public sealed record Notice(long Id, string Text, bool IsProblem);
 
 public sealed record VolumeStatus(string Name, string Mount, bool MayWork, string Reason, string Text);
 
@@ -20,9 +23,15 @@ public sealed record ServiceStatus(
     string DataDirectory,
     string SettingsFile,
     IReadOnlyList<VolumeStatus> Volumes,
-    IReadOnlyList<string> RecentEvents);
+    IReadOnlyList<string> RecentEvents,
+    long ToCheck,
+    long BytesToCheck,
+    long Problems,
+    string? Hint,
+    IReadOnlyList<Notice> Notices);
 
-public sealed record PipeResponse(bool Ok, string? Error = null, ServiceStatus? Status = null, Settings? Settings = null);
+public sealed record PipeResponse(bool Ok, string? Error = null, ServiceStatus? Status = null, Settings? Settings = null,
+    int Count = 0, IReadOnlyList<Problem>? Problems = null);
 
 /// <summary>
 /// One JSON line in, one JSON line out, over the named pipe "MediaWizz".

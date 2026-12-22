@@ -142,7 +142,7 @@ public sealed partial class Engine
             if (d.Reason == PauseReason.Listening || d.Reason == logged)
                 continue;
             _lastReason[d.Volume] = d.Reason;
-                _log.Info($"{_volumes.FirstOrDefault(v => v.Guid == d.Volume)?.Label}: {(d.MayWork ? Text.Get("state.ready") : LoadGovernor.Describe(d))}");
+            _log.Info($"{_volumes.FirstOrDefault(v => v.Guid == d.Volume)?.Label}: {(d.MayWork ? Text.Get("state.ready") : LoadGovernor.Describe(d))}");
         }
 
         if (now - _lastJournal >= JournalInterval)
@@ -347,7 +347,8 @@ public sealed partial class Engine
         var info = new FileInfo(physical);
         if (!info.Exists)
             return;
-        db.RecordSeen(logical, volumeId, _platform.FileReference(physical), info.Length, info.LastWriteTimeUtc.Ticks);
+        if (db.RecordSeen(logical, volumeId, _platform.FileReference(physical), info.Length, info.LastWriteTimeUtc.Ticks) != SeenResult.Unchanged)
+            db.SetArrival(logical);
     }
 
     /// <summary>
@@ -499,6 +500,12 @@ public sealed partial class Engine
                 _db?.AddEvent(request.Command, null, null);
                 _log.Info(request.Command == "pause" ? "paused by hand" : "resumed by hand");
                 return Task.FromResult(new PipeResponse(true, Status: Status()));
+            case "check":
+                return Task.FromResult(RequestCheck(request.Path));
+            case "accept":
+                return Task.FromResult(Accept(request.Path));
+            case "problems":
+                return Task.FromResult(new PipeResponse(true, Problems: _db?.Problems(5000) ?? []));
             case "settings.get":
                 lock (_gate)
                     return Task.FromResult(new PipeResponse(true, Settings: _settings));
@@ -527,10 +534,14 @@ public sealed partial class Engine
                 var d = _decisions.FirstOrDefault(x => x.Volume == v.Guid) ?? new VolumeDecision(v.Guid, PauseReason.Offline, 0);
                 var text = !d.MayWork && d.Reason != PauseReason.Listening ? LoadGovernor.Describe(d)
                     : Text.Get(_walking.Contains(v.Guid) ? "state.walking"
-                        : _measuring.ContainsKey(v.Guid) ? "state.measuring" : "state.ready");
+                        : _measuring.TryGetValue(v.Guid, out var work) ? work.Checking ? "state.checking" : "state.measuring" : "state.ready");
+                if (d.Reason is PauseReason.None or PauseReason.Listening && _measuring.GetValueOrDefault(v.Guid)?.Current is { } current)
+                    text += $" ({current})";
                 return new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text);
             }).ToList();
             var waiting = db?.CountWaiting() ?? 0;
+            var ffmpeg = Ffmpeg();
+            var (toCheck, bytes) = db?.CountToCheck(_settings.Check, ffmpeg is not null) ?? (0, 0);
             var state = _governor.UserPaused ? "paused"
                 : _walking.Count > 0 || _measuring.Count > 0 ? "running"
                 : "idle";
@@ -544,7 +555,12 @@ public sealed partial class Engine
                 _dataDirectory,
                 SettingsFile,
                 volumes,
-                db?.RecentEvents(10).Select(e => $"{e.Time} {e.Kind} {e.Path} {e.Detail}".TrimEnd()).ToList() ?? []);
+                db?.RecentEvents(10).Select(e => $"{e.Time} {e.Kind} {e.Path} {e.Detail}".TrimEnd()).ToList() ?? [],
+                toCheck,
+                bytes,
+                db?.CountProblems() ?? 0,
+                _settings.Check.Playback && ffmpeg is null ? Text.Get("hint.ffmpeg") : null,
+                _notices.ToList());
         }
     }
 

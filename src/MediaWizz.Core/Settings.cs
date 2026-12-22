@@ -54,6 +54,30 @@ public sealed class LoadSettings
     public List<string> QuietHours { get; set; } = [];
 }
 
+public sealed class CheckSettings
+{
+    /// <summary>Play every file from start to end (without output) and note its faults.</summary>
+    public bool Playback { get; set; } = true;
+
+    /// <summary>Compute a CRC32 of every file and watch whether its content changes.</summary>
+    public bool Checksums { get; set; } = true;
+
+    /// <summary>Also store the checksum in the NTFS stream "CRC32" of the file, as RapidCRC does.</summary>
+    public bool ChecksumStream { get; set; } = true;
+
+    /// <summary>Also keep an .sfv list in every folder.</summary>
+    public bool ChecksumSfv { get; set; } = true;
+
+    /// <summary>Compare a file with its checksum again after this many days; 0: never.</summary>
+    public int VerifyAfterDays { get; set; } = 180;
+
+    /// <summary>Path of ffmpeg.exe; empty: search in PATH.</summary>
+    public string Ffmpeg { get; set; } = "";
+
+    /// <summary>Processor threads per file being played.</summary>
+    public int Threads { get; set; } = 4;
+}
+
 public sealed class Settings
 {
     public int Version { get; set; } = 1;
@@ -95,6 +119,8 @@ public sealed class Settings
     /// results in the database only.
     /// </summary>
     public string FolderFile { get; set; } = ".movie.yaml";
+
+    public CheckSettings Check { get; set; } = new();
 
     public LoadSettings Load { get; set; } = new();
 
@@ -146,12 +172,18 @@ public sealed class Settings
             Language = "auto";
 
         FolderFile = (FolderFile ?? "").Trim();
+        Check ??= new CheckSettings();
+        Check.Ffmpeg = (Check.Ffmpeg ?? "").Trim().Trim('"');
 
         var problems = new List<string>();
         if (FolderFile.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0 || FolderFile is "." or "..")
             problems.Add($"'{FolderFile}' is not a file name");
         else if (IsMediaFile(FolderFile))
             problems.Add($"'{FolderFile}' looks like a media file");
+        if (Check.Threads is < 1 or > 64)
+            problems.Add("check.threads must be between 1 and 64");
+        if (Check.VerifyAfterDays is < 0 or > 36500)
+            problems.Add("check.verify_after_days must be between 0 and 36500");
         if (Load.CpuLimitPercent is < 5 or > 100)
             problems.Add("cpu_limit_percent must be between 5 and 100");
         if (Load.ForeignReadLimitMbPerSecond < 0)

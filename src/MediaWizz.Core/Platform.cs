@@ -41,7 +41,7 @@ public interface IPlatform
     /// <summary>Volume of one physical path, or null.</summary>
     string? VolumeGuidOf(string physicalPath);
 
-    /// <summary>Total processor load in percent, all programs.</summary>
+    /// <summary>Processor load in percent caused by other programs, i.e. without MediaWizz and its helpers.</summary>
     double CpuPercent();
 
     /// <summary>Bytes per second read from the volume by all programs.</summary>
@@ -58,6 +58,24 @@ public interface IPlatform
     /// <summary>A program of its own that reads the technical data of files.</summary>
     IMeasurer CreateMeasurer();
 
+    /// <summary>Full path of a program: the given one if it exists, otherwise a search in PATH; null if there is none.</summary>
+    string? FindProgram(string given, string name);
+
+    /// <summary>Opens a file for reading such that others may still rename, delete or write it.</summary>
+    Stream OpenShared(string physicalPath);
+
+    /// <summary>Lets ffmpeg play a file as fast as it can, without output.</summary>
+    IPlayer StartPlayer(string ffmpeg, string physicalPath, int threads, DecodeLog log);
+
+    /// <summary>Text of a named NTFS stream, or null.</summary>
+    string? ReadStream(string physicalPath, string name);
+
+    /// <summary>Writes a named NTFS stream and keeps all dates and attributes of the file.</summary>
+    void WriteStream(string physicalPath, string name, string text);
+
+    /// <summary>Real place of a path that may lead through junctions or a share of this computer.</summary>
+    string? RealPathOf(string path);
+
     /// <summary>A pipe instance that ordinary users may connect to.</summary>
     NamedPipeServerStream CreatePipe();
 }
@@ -70,6 +88,18 @@ public interface IMeasurer : IDisposable
 
     /// <summary>Bytes read so far, also during a running measurement.</summary>
     long BytesRead { get; }
+}
+
+/// <summary>A running ffmpeg.</summary>
+public interface IPlayer : IDisposable
+{
+    bool Finished { get; }
+
+    /// <summary>Valid once finished; waits until all output has been read.</summary>
+    int ExitCode { get; }
+    long BytesRead { get; }
+    void Suspend();
+    void Resume();
 }
 
 public sealed class MeasureException(string message) : Exception(message);

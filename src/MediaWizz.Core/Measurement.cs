@@ -25,6 +25,15 @@ public sealed class FileReport
     public List<AudioReport> Audio { get; set; } = [];
     public CheckReport? Check { get; set; }
 
+    /// <summary>CRC32 of the whole file, eight upper case hex digits.</summary>
+    public string? Crc32 { get; set; }
+
+    /// <summary>When the checksum was last compared with the file's content.</summary>
+    public string? Verified { get; set; }
+
+    /// <summary>"mismatch" (an older checksum differs) or "corrupt" (content changed though size and date did not).</summary>
+    public string? CrcProblem { get; set; }
+
     public static string Stamp(long ticks) =>
         new DateTime(ticks, DateTimeKind.Utc).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
 
@@ -70,7 +79,21 @@ public sealed class AudioReport
 public sealed class CheckReport
 {
     public string Time { get; set; } = "";
+
+    /// <summary>One of <see cref="PlayState"/>.</summary>
+    public string Result { get; set; } = PlayState.Ok;
+
+    /// <summary>Error messages that count.</summary>
     public int Errors { get; set; }
+
+    /// <summary>Places with errors, ten seconds each.</summary>
+    public int Spots { get; set; }
+
+    /// <summary>Seconds that could be played.</summary>
+    public double? Decoded { get; set; }
+
+    /// <summary>The file stops well before the duration its header states.</summary>
+    public bool EndsEarly { get; set; }
     public List<string> Messages { get; set; } = [];
 }
 

@@ -9,6 +9,10 @@ internal static class Native
     public const uint FILE_READ_ATTRIBUTES = 0x80;
     public const uint FILE_SHARE_ALL = 0x7;
     public const uint OPEN_EXISTING = 3;
+    public const uint GENERIC_WRITE = 0x40000000;
+    public const uint FILE_WRITE_ATTRIBUTES = 0x100;
+    public const uint CREATE_ALWAYS = 2;
+    public const uint FILE_FLAG_SEQUENTIAL_SCAN = 0x08000000;
     public const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
 
     public const uint FSCTL_QUERY_USN_JOURNAL = 0x000900F4;
@@ -161,6 +165,138 @@ internal static class Native
 
     public const uint IDLE_PRIORITY_CLASS = 0x40;
     public const uint PROCESS_MODE_BACKGROUND_BEGIN = 0x00100000;
+
+    // ---- starting ffmpeg ---------------------------------------------------
+
+    public const int STARTF_USESTDHANDLES = 0x100;
+    public const uint CREATE_SUSPENDED = 0x4;
+    public const uint CREATE_NO_WINDOW = 0x08000000;
+    public const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
+    public const nint PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002;
+    public const int ProcessIoPriority = 33;
+    public const int JobObjectBasicAccountingInformation = 1;
+    public const int JobObjectExtendedLimitInformation = 9;
+    public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SECURITY_ATTRIBUTES
+    {
+        public int nLength;
+        public IntPtr lpSecurityDescriptor;
+        public int bInheritHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct STARTUPINFOEX
+    {
+        public int cb;
+        public IntPtr lpReserved, lpDesktop, lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+        public IntPtr lpAttributeList;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess, hThread;
+        public int dwProcessId, dwThreadId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public nuint MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public nuint Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public nuint ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+    {
+        public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FILE_BASIC_INFO
+    {
+        public long CreationTime, LastAccessTime, LastWriteTime, ChangeTime;
+        public uint FileAttributes;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, IntPtr attributes, int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetHandleInformation(SafeFileHandle handle, uint mask, uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref nint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, nint attribute, IntPtr value, nint size, IntPtr previous, IntPtr returned);
+
+    [DllImport("kernel32.dll")]
+    public static extern void DeleteProcThreadAttributeList(IntPtr list);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CreateProcessW(string application, System.Text.StringBuilder command, IntPtr processAttributes,
+        IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string? directory, ref STARTUPINFOEX startup, out PROCESS_INFORMATION info);
+
+    [DllImport("kernel32.dll")]
+    public static extern int ResumeThread(IntPtr thread);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool GetExitCodeProcess(SafeProcessHandle process, out int code);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool TerminateProcess(IntPtr process, uint code);
+
+    [DllImport("ntdll.dll")]
+    public static extern int NtSuspendProcess(IntPtr process);
+
+    [DllImport("ntdll.dll")]
+    public static extern int NtResumeProcess(IntPtr process);
+
+    [DllImport("ntdll.dll")]
+    public static extern int NtSetInformationProcess(IntPtr process, int kind, ref int value, int size);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateJobObjectW(IntPtr attributes, string? name);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool SetInformationJobObject(IntPtr job, int kind, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, int size);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool QueryInformationJobObject(IntPtr job, int kind, out JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info, int size, IntPtr returned);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FILE_BASIC_INFO info, int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref FILE_BASIC_INFO info, int size);
 
     /// <summary>Lets the Windows calls without long path support take long paths.</summary>
     public static string LongPath(string path) =>

@@ -29,6 +29,13 @@ internal sealed class SettingsForm : Form
     private readonly TextBox _parts = Lines();
     private readonly TextBox _testPath = new() { Dock = DockStyle.Fill };
     private readonly Label _testResult = new() { AutoSize = true, Dock = DockStyle.Fill };
+    private readonly CheckBox _playback = Box("settings.check.playback");
+    private readonly CheckBox _checksums = Box("settings.check.checksums");
+    private readonly CheckBox _checksumStream = Box("settings.check.stream");
+    private readonly CheckBox _checksumSfv = Box("settings.check.sfv");
+    private readonly NumericUpDown _verify = Number(0, 36500);
+    private readonly NumericUpDown _threads = Number(1, 64);
+    private readonly TextBox _ffmpeg = new() { Dock = DockStyle.Fill };
     private readonly NumericUpDown _cpu = Number(5, 100);
     private readonly NumericUpDown _reads = Number(0, 1000, 1);
     private readonly NumericUpDown _resume = Number(0, 86400);
@@ -47,6 +54,7 @@ internal sealed class SettingsForm : Form
         tabs.TabPages.Add(Page("settings.general", General()));
         tabs.TabPages.Add(Page("settings.collection", Collection()));
         tabs.TabPages.Add(Page("layout.tab", Layouts()));
+        tabs.TabPages.Add(Page("settings.check", CheckPage()));
         tabs.TabPages.Add(Page("settings.load", LoadPage()));
         tabs.TabPages.Add(Page("settings.tags", Tags()));
 
@@ -153,6 +161,37 @@ internal sealed class SettingsForm : Form
         return grid;
     }
 
+    private Control CheckPage()
+    {
+        var grid = Grid(2);
+        foreach (var box in new[] { _playback, _checksums, _checksumStream, _checksumSfv })
+        {
+            if (box == _checksumStream || box == _checksumSfv)
+                box.Margin = new Padding(24, 3, 3, 3);
+            grid.Controls.Add(box);
+            grid.SetColumnSpan(box, 2);
+        }
+        _checksums.CheckedChanged += (_, _) =>
+            _checksumStream.Enabled = _checksumSfv.Enabled = _verify.Enabled = _checksums.Checked;
+        _playback.CheckedChanged += (_, _) => _ffmpeg.Enabled = _threads.Enabled = _playback.Checked;
+        AddRow(grid, "settings.check.verify", _verify);
+        AddRow(grid, "settings.check.threads", _threads);
+        var browse = new Button { Text = MediaWizz.Text.Get("settings.browse"), AutoSize = true };
+        browse.Click += (_, _) =>
+        {
+            using var dialog = new OpenFileDialog { Filter = "ffmpeg.exe|ffmpeg.exe", FileName = _ffmpeg.Text };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                _ffmpeg.Text = dialog.FileName;
+        };
+        var row = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true, Margin = Padding.Empty };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        row.Controls.Add(_ffmpeg);
+        row.Controls.Add(browse);
+        AddRow(grid, "settings.check.ffmpeg", row);
+        return grid;
+    }
+
     private Control LoadPage()
     {
         var grid = Grid(2);
@@ -204,6 +243,15 @@ internal sealed class SettingsForm : Form
         foreach (var l in _settings.Layouts)
             _layouts.Rows.Add(l.Pattern, l.Kind, l.GenreAsTag, l.SeriesAsTag);
         _parts.Lines = _settings.PartFolders.ToArray();
+        _playback.Checked = _settings.Check.Playback;
+        _checksums.Checked = _settings.Check.Checksums;
+        _checksumStream.Checked = _settings.Check.ChecksumStream;
+        _checksumSfv.Checked = _settings.Check.ChecksumSfv;
+        _verify.Value = Math.Clamp(_settings.Check.VerifyAfterDays, 0, 36500);
+        _threads.Value = Math.Clamp(_settings.Check.Threads, 1, 64);
+        _ffmpeg.Text = _settings.Check.Ffmpeg;
+        _checksumStream.Enabled = _checksumSfv.Enabled = _verify.Enabled = _checksums.Checked;
+        _ffmpeg.Enabled = _threads.Enabled = _playback.Checked;
         _cpu.Value = Math.Clamp(_settings.Load.CpuLimitPercent, 5, 100);
         _reads.Value = (decimal)Math.Clamp(_settings.Load.ForeignReadLimitMbPerSecond, 0, 1000);
         _resume.Value = Math.Clamp(_settings.Load.ResumeAfterSeconds, 0, 86400);
@@ -222,6 +270,13 @@ internal sealed class SettingsForm : Form
         s.FolderFile = _folderFile.Text;
         s.Layouts = CollectLayouts();
         s.PartFolders = _parts.Lines.ToList();
+        s.Check.Playback = _playback.Checked;
+        s.Check.Checksums = _checksums.Checked;
+        s.Check.ChecksumStream = _checksumStream.Checked;
+        s.Check.ChecksumSfv = _checksumSfv.Checked;
+        s.Check.VerifyAfterDays = (int)_verify.Value;
+        s.Check.Threads = (int)_threads.Value;
+        s.Check.Ffmpeg = _ffmpeg.Text;
         s.Load.CpuLimitPercent = (int)_cpu.Value;
         s.Load.ForeignReadLimitMbPerSecond = (double)_reads.Value;
         s.Load.ResumeAfterSeconds = (int)_resume.Value;
@@ -336,6 +391,8 @@ internal sealed class SettingsForm : Form
 
     private static TextBox Lines() =>
         new() { Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Height = 90, AcceptsReturn = true };
+
+    private static CheckBox Box(string key) => new() { Text = MediaWizz.Text.Get(key), AutoSize = true };
 
     private static NumericUpDown Number(int min, int max, int decimals = 0) =>
         new() { Minimum = min, Maximum = max, DecimalPlaces = decimals, Width = 100, Increment = decimals > 0 ? 0.5m : 1 };

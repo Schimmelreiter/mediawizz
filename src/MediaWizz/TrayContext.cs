@@ -14,6 +14,8 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _state = new() { Enabled = false };
     private readonly ToolStripMenuItem _files = new() { Enabled = false };
     private readonly ToolStripMenuItem _volumes = new() { Enabled = false };
+    private readonly ToolStripMenuItem _checks = new() { Enabled = false };
+    private readonly ToolStripMenuItem _problems = new();
     private readonly ToolStripMenuItem _pause = new();
     private readonly ToolStripMenuItem _log = new();
     private readonly ToolStripMenuItem _settings = new();
@@ -22,12 +24,16 @@ internal sealed class TrayContext : ApplicationContext
     private ServiceStatus? _status;
     private string? _iconState;
     private SettingsForm? _settingsForm;
+    private ProblemsForm? _problemsForm;
+    private long? _lastNotice;
 
     public TrayContext()
     {
-        _menu.Items.AddRange([_state, _files, _volumes, new ToolStripSeparator(), _pause, _log, _settings,
+        _menu.Items.AddRange([_state, _files, _checks, _volumes, new ToolStripSeparator(), _problems, _pause, _log, _settings,
             new ToolStripSeparator(), _exit]);
         _pause.Click += async (_, _) => await Ask(_status?.UserPaused == true ? "resume" : "pause");
+        _problems.Click += (_, _) => OpenProblems();
+        _icon.BalloonTipClicked += (_, _) => OpenProblems();
         _log.Click += (_, _) => OpenLog();
         _settings.Click += (_, _) => OpenSettings();
         _exit.Click += (_, _) => ExitThread();
@@ -64,19 +70,44 @@ internal sealed class TrayContext : ApplicationContext
         if (status is null)
         {
             _state.Text = Text.Get("state.offline");
-            _files.Visible = _volumes.Visible = false;
+            _files.Visible = _checks.Visible = _problems.Visible = _volumes.Visible = false;
             SetIcon("offline");
             _icon.Text = "MediaWizz – " + Text.Get("state.offline");
             return;
         }
         _state.Text = status.StateText;
-        _files.Visible = _volumes.Visible = true;
+        _files.Visible = _checks.Visible = _problems.Visible = true;
+        _checks.Text = status.Hint ?? Text.Get("status.tocheck", status.ToCheck, status.BytesToCheck / 1e12);
+        _problems.Text = Text.Get("tray.problems", status.Problems);
+        _problems.Enabled = status.Problems > 0;
+        ShowNotices(status);
         _files.Text = Text.Get("status.files", status.Files) + " · " + Text.Get("status.queue", status.Waiting);
         _volumes.Text = string.Join("  ·  ", status.Volumes.Select(v => Text.Get("status.volume", v.Name, v.Text)));
         _volumes.Visible = status.Volumes.Count > 0;
         SetIcon(status.State);
         var tip = $"MediaWizz – {status.StateText}\n{Text.Get("status.queue", status.Waiting)}";
         _icon.Text = tip.Length > 127 ? tip[..127] : tip;
+    }
+
+    /// <summary>Tells what is new since this tray icon started. After a restart of the service its count begins anew.</summary>
+    private void ShowNotices(ServiceStatus status)
+    {
+        var last = status.Notices.Count > 0 ? status.Notices[^1].Id : 0;
+        var since = _lastNotice is { } known && known <= last ? known : _lastNotice is null ? last : 0;
+        _lastNotice = last;
+        if (status.Notices.LastOrDefault(n => n.Id > since) is { } notice)
+            _icon.ShowBalloonTip(8000, "MediaWizz", notice.Text, notice.IsProblem ? ToolTipIcon.Warning : ToolTipIcon.Info);
+    }
+
+    private void OpenProblems()
+    {
+        if (_problemsForm is { IsDisposed: false })
+        {
+            _problemsForm.Activate();
+            return;
+        }
+        _problemsForm = new ProblemsForm();
+        _problemsForm.Show();
     }
 
     private void OpenLog()

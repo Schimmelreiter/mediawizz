@@ -27,9 +27,9 @@ public sealed record FileRecord(
 /// The MediaWizz database (SQLite). Only the service writes to it. Paths are
 /// logical paths under the watched roots; the physical volume is kept beside them.
 /// </summary>
-public sealed class Database : IDisposable
+public sealed partial class Database : IDisposable
 {
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
 
@@ -108,6 +108,21 @@ public sealed class Database : IDisposable
                 COMMIT;
                 """);
         }
+        if (version < 3)
+        {
+            Execute("""
+                BEGIN;
+                ALTER TABLE files ADD COLUMN priority INTEGER;
+                ALTER TABLE files ADD COLUMN play_state TEXT;
+                ALTER TABLE files ADD COLUMN crc_state TEXT;
+                ALTER TABLE files ADD COLUMN crc_found TEXT;
+                ALTER TABLE files ADD COLUMN crc_note TEXT;
+                CREATE INDEX files_check ON files(volume_id, priority DESC, path) WHERE state IN ('measured', 'verify');
+                CREATE INDEX files_problem ON files(path) WHERE play_state IN ('damaged', 'unplayable') OR crc_state IN ('mismatch', 'corrupt');
+                PRAGMA user_version = 3;
+                COMMIT;
+                """);
+        }
     }
 
     // ---- volumes ----------------------------------------------------------
@@ -181,6 +196,14 @@ public sealed class Database : IDisposable
             Execute("""
                 UPDATE files SET volume_id = $v, file_ref = $r, size = $s, mtime = $m, state = $st,
                     report = CASE WHEN $e THEN NULL ELSE report END, retry_after = 0,
+                    decoded = CASE WHEN $e THEN NULL ELSE decoded END,
+                    play_state = CASE WHEN $e THEN NULL ELSE play_state END,
+                    crc_state = CASE WHEN $e THEN 'edited' ELSE crc_state END,
+                    crc32 = CASE WHEN $e THEN NULL ELSE crc32 END,
+                    crc_time = CASE WHEN $e THEN NULL ELSE crc_time END,
+                    crc_found = CASE WHEN $e THEN NULL ELSE crc_found END,
+                    crc_note = CASE WHEN $e THEN NULL ELSE crc_note END,
+                    priority = CASE WHEN $e AND coalesce(priority, 0) < 2 THEN 2 ELSE priority END,
                     missing_since = NULL, changed = CASE WHEN $e THEN $t ELSE changed END
                 WHERE id = $id
                 """, ("$v", volumeId), ("$r", fileReference), ("$s", size), ("$m", modifiedTicks),
@@ -326,13 +349,26 @@ public sealed class Database : IDisposable
         lock (_gate)
         {
             var done = Execute("""
-                UPDATE files SET report = $r, measured = $t, state = 'measured', retry_after = 0
+                UPDATE files SET report = $r, measured = $t, retry_after = 0,
+                    decoded = coalesce(decoded, $d), play_state = coalesce(play_state, $ps),
+                    state = CASE WHEN crc32 IS NULL AND $c IS NULL THEN 'measured' ELSE 'verify' END,
+                    crc32 = coalesce(crc32, $c)
                 WHERE id = $id AND path = $p AND size = $s AND mtime = $m AND state = 'new'
                 """, ("$r", JsonSerializer.Serialize(report, Pipe.Json)), ("$t", report.Measured ?? Now()), ("$id", file.Id),
+                ("$d", report.Check?.Time), ("$ps", report.Check?.Result), ("$c", report.CrcProblem is null ? report.Crc32 : null),
                 ("$p", file.Path), ("$s", file.Size), ("$m", file.ModifiedTicks)) > 0;
             if (done && file.VolumeId is { } volume)
                 MarkDirtyLocked(file.Path, volume);
             return done;
+        }
+    }
+
+    public FileReport? ReportOf(FileRecord file)
+    {
+        lock (_gate)
+        {
+            using var cmd = Command("SELECT report FROM files WHERE id = $id", ("$id", file.Id));
+            return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<FileReport>(json, Pipe.Json) : null;
         }
     }
 
@@ -349,7 +385,7 @@ public sealed class Database : IDisposable
         {
             var (from, to) = Range(folder);
             using var cmd = Command("""
-                SELECT path, size, mtime, report FROM files
+                SELECT path, size, mtime, report, crc32, verified, crc_state FROM files
                 WHERE path > $f AND path < $u AND instr(substr(path, length($f) + 1), '\') = 0
                     AND report IS NOT NULL AND state <> 'deleted'
                 """, ("$f", from), ("$u", to));
@@ -363,6 +399,9 @@ public sealed class Database : IDisposable
                 report.Name = r.GetString(0)[from.Length..];
                 report.Size = r.GetInt64(1);
                 report.Modified = FileReport.Stamp(r.GetInt64(2));
+                report.Crc32 = r.IsDBNull(4) ? null : r.GetString(4);
+                report.Verified = r.IsDBNull(5) || report.Crc32 is null ? null : r.GetString(5);
+                report.CrcProblem = !r.IsDBNull(6) && r.GetString(6) is "mismatch" or "corrupt" ? r.GetString(6) : null;
                 list.Add(report);
             }
             return list;
@@ -401,6 +440,24 @@ public sealed class Database : IDisposable
         lock (_gate)
             Execute("INSERT OR REPLACE INTO dirty_folders(path, volume_id, retry_after) VALUES($p, $v, $t)",
                 ("$p", folder), ("$v", volumeId), ("$t", Seconds() + (long)wait.TotalSeconds));
+    }
+
+    /// <summary>Marks a folder to be written later at the latest; many results in one folder then need one write.</summary>
+    private void MarkDirtyLaterLocked(string file, long volumeId, TimeSpan wait)
+    {
+        var end = file.LastIndexOf('\\');
+        if (end > 0)
+            Execute("""
+                INSERT INTO dirty_folders(path, volume_id, retry_after) VALUES($p, $v, $t)
+                ON CONFLICT(path) DO UPDATE SET volume_id = $v, retry_after = min(retry_after, $t)
+                """, ("$p", file[..end]), ("$v", volumeId), ("$t", Seconds() + (long)wait.TotalSeconds));
+    }
+
+    /// <summary>Nothing more is coming for this folder right now: write it at the next opportunity.</summary>
+    public void FolderReady(string folder)
+    {
+        lock (_gate)
+            Execute("UPDATE dirty_folders SET retry_after = 0 WHERE path = $p", ("$p", folder));
     }
 
     private void MarkDirtyLocked(string file, long volumeId)

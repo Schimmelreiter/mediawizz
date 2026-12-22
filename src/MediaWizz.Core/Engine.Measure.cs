@@ -12,6 +12,15 @@ public sealed partial class Engine
     {
         public IMeasurer Measurer { get; } = measurer;
         public long Counted { get; set; }
+
+        /// <summary>Bytes read by finished checks and for checksums.</summary>
+        public long CheckBytes;
+        public IPlayer? Player { get; set; }
+        public bool Checking { get; set; }
+
+        /// <summary>Name of the file being checked.</summary>
+        public string? Current { get; set; }
+        public long BytesRead => Measurer.BytesRead + Interlocked.Read(ref CheckBytes) + (Player?.BytesRead ?? 0);
         public Thread? Thread { get; set; }
     }
 
@@ -28,7 +37,8 @@ public sealed partial class Engine
                     continue;
             }
             if (!_volumeIds.TryGetValue(volume.Guid, out var id)
-                || (db.NextToMeasure(id, 1).Count == 0 && db.DirtyFolders(id, 1).Count == 0))
+                || (db.NextToMeasure(id, 1).Count == 0 && db.DirtyFolders(id, 1).Count == 0
+                    && db.NextToCheck(id, _settings.Check, Ffmpeg() is not null) is null))
                 continue;
             var work = new Measuring(_platform.CreateMeasurer());
             work.Thread = new Thread(() =>
@@ -36,7 +46,7 @@ public sealed partial class Engine
                 try
                 {
                     using var background = _platform.BackgroundMode();
-                    MeasureVolume(db, id, volume.Guid, work.Measurer);
+                    WorkOn(db, id, volume.Guid, work);
                 }
                 catch (Exception e)
                 {
@@ -63,7 +73,7 @@ public sealed partial class Engine
         lock (_gate)
             running = _measuring.Values.ToList();
         foreach (var work in running)
-            work.Measurer.Dispose(); // ends a measurement in progress
+            work.Measurer.Dispose(); // ends a measurement in progress; a check notices _stopping itself
         foreach (var work in running)
             work.Thread?.Join(TimeSpan.FromSeconds(10));
     }
@@ -75,7 +85,7 @@ public sealed partial class Engine
         {
             foreach (var (guid, work) in _measuring)
             {
-                var total = work.Measurer.BytesRead;
+                var total = work.BytesRead;
                 _meter.Add(guid, Math.Max(0, total - work.Counted));
                 work.Counted = total;
             }
@@ -195,18 +205,24 @@ public sealed partial class Engine
                     return false;
                 LibraryPaths paths;
                 string name;
+                bool list;
                 lock (_gate)
                 {
                     paths = _paths;
                     name = _settings.FolderFile;
+                    list = _settings.Check is { Checksums: true, ChecksumSfv: true };
                 }
                 var physical = paths.ToPhysical(folder);
                 try
                 {
                     // Unmark first: a change during the write marks the folder again.
                     db.FolderWritten(folder);
-                    if (name.Length > 0 && physical is not null && Directory.Exists(physical))
+                    if (physical is null || !Directory.Exists(physical))
+                        continue;
+                    if (name.Length > 0)
                         FolderFile.Save(Path.Combine(physical, name), db.ReportsIn(folder));
+                    if (list)
+                        SfvFile.Save(physical, db.ChecksumsIn(folder));
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {

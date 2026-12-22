@@ -7,8 +7,8 @@ MediaWizz kümmert sich unter Windows um eine große Videosammlung. Es läuft al
 Geplant, in dieser Reihenfolge:
 
 1. **Grundgerüst** (fertig): Dienst, Tray-Symbol, Kommandozeile, Datenbank, Änderungsjournal, Lastschutz, Einstellungsfenster
-2. **Vermessen** (diese Version): technische Daten je Datei, eine versteckte `.movie.yaml` pro Ordner
-3. **Prüfen**: Abspielbarkeit (vollständiges Dekodieren), CRC32 im NTFS-Stream, in `.sfv` und Datenbank, Alarm bei schleichenden Bitfehlern, Explorer-Rechtsklick
+2. **Vermessen** (fertig): technische Daten je Datei, eine versteckte `.movie.yaml` pro Ordner
+3. **Prüfen** (diese Version): Abspielbarkeit (vollständiges Dekodieren), CRC32 im NTFS-Stream, in `.sfv` und Datenbank, Alarm bei schleichenden Bitfehlern, Explorer-Rechtsklick
 4. **Home Assistant**: Status per MQTT oder Webhook, Befehle
 5. **Tags**: fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
 6. **Explorer-Spalte**: Tags als Spalte und in den Eigenschaften
@@ -21,6 +21,9 @@ Geplant, in dieser Reihenfolge:
 - Eine Datei, die nach dem Verschieben auf einem anderen Laufwerk auftaucht, wird zur Nachprüfung vorgemerkt. Dateien auf einem nicht erreichbaren Laufwerk werden nie als gelöscht markiert.
 - Vermisst neue und geänderte Dateien mit MediaInfo: Codec, Auflösung, Bildrate, Bitrate, Bits pro Pixel, Encoder, Tonspuren und Dateien, die zu früh enden. Das läuft in einem eigenen Programm, eine kaputte Datei kann den Dienst also nicht mitreißen.
 - Schreibt die Ergebnisse eines Ordners in eine versteckte `.movie.yaml` darin (Name einstellbar, oder keine). Sie wandern mit dem Ordner mit und werden wieder eingelesen, statt neu zu messen.
+- **Prüft jedes Video vollständig**, wenn gewünscht: ffmpeg spielt jede Datei von Anfang bis Ende ohne Ausgabe ab. Eigenheiten des Containers, die niemand bemerkt, zählen nicht; echte Fehler werden nach Stellen gezählt. Das Urteil lautet *ok*, *minor* (wenige kurze Fehler), *damaged* (beschädigt) oder *unplayable* (nicht abspielbar). Auch Dateien, die lange vor ihrer angegebenen Laufzeit enden, werden gefunden.
+- **Überwacht den Inhalt** mit einer CRC32 je Datei, die im selben Durchgang entsteht. Sie steht in der Datenbank, im NTFS-Stream `CRC32` der Datei (wie bei RapidCRC; die Zeitstempel bleiben unverändert) und in einer `.sfv` pro Ordner. Fremde Listen werden nur ergänzt. Sind Größe und Datum gleich, der Inhalt aber nicht, schlägt MediaWizz Alarm; eine abweichende ältere Prüfsumme wird gemeldet und nie überschrieben. Verglichen wird erneut nach dem Verschieben auf ein anderes Laufwerk und sonst alle 180 Tage.
+- „Mit MediaWizz prüfen“ im Explorer-Menü von Mediendateien und Ordnern. Das Tray-Symbol meldet das Ergebnis und listet die Probleme.
 - **Lastschutz.** Leerlauf heißt freie Kapazität, nicht „niemand am Rechner“: Ein Laufwerk bleibt unberührt, solange andere Programme davon lesen (Receiver per SMB, Player, Kopien). Bei ausgelastetem Prozessor und in Ruhezeiten ruht alles, und weiter geht es erst nach einer ruhigen Phase. MediaWizz selbst läuft mit niedrigster Prozessor- und E/A-Priorität.
 - Sichert seine Datenbank täglich (die letzten 7 bleiben).
 
@@ -44,6 +47,7 @@ Alles, was eine bestimmte Sammlung betrifft, ist Einstellung und nicht Programmc
 - **Allgemein**: Sprache (wie Windows, Deutsch, Englisch), Datenordner
 - **Sammlung**: überwachte Ordner, überall auszulassende Ordnernamen, Endungen von Mediendateien, Name der Ergebnisdatei
 - **Ordnerstruktur**: wie die Ordner unterhalb eines überwachten Ordners aufgebaut sind
+- **Prüfen**: Videos vollständig prüfen, Prüfsummen und ihre Ablage, ffmpeg
 - **Lastschutz**: Prozessorgrenze, Lesegrenze für andere Programme, ruhige Phase, Ruhezeiten
 - **Tags**: der Tag-Wortschatz (kommt mit Teil 5)
 
@@ -72,6 +76,21 @@ part_folders:
 
 `kind` ist `Movie` (ein Film pro Ordner) oder `Clips` (ein Ordner mit losen Dateien). Ordner innerhalb eines Filmordners, die Teile davon enthalten (CD1, VIDEO_TS, BDMV …), stehen unter `part_folders`; sie gehören zum Film darüber. Im Einstellungsfenster lässt sich ein Ordner gegen die Muster ausprobieren.
 
+### Prüfen
+
+```yaml
+check:
+  playback: true            # jede Datei vollständig abspielen, Fehler festhalten
+  checksums: true           # CRC32
+  checksum_stream: true     # NTFS-Stream CRC32
+  checksum_sfv: true        # .sfv pro Ordner
+  verify_after_days: 180    # 0: nie
+  ffmpeg: D:\Tools\ffmpeg.exe
+  threads: 4
+```
+
+[ffmpeg](https://ffmpeg.org) liegt nicht bei; nötig ist Version 6.1 oder neuer. Ohne Pfad sucht MediaWizz im eigenen Ordner und im PATH. Eine vollständige Prüfung liest jedes Byte einmal: Bei einer großen Sammlung dauert das Tage bis Wochen. Sie pausiert und läuft weiter, wie es der Lastschutz vorgibt.
+
 ### Lastschutz
 
 ```yaml
@@ -89,6 +108,9 @@ load:
 mwz status      was der Dienst gerade tut, je Laufwerk
 mwz pause       alle Arbeiten anhalten
 mwz resume      fortsetzen
+mwz check PFAD  Datei oder Ordner sofort prüfen
+mwz problems    Dateien mit Problemen auflisten
+mwz accept PFAD jetzigen Inhalt einer Datei als richtig übernehmen
 mwz settings    Pfad der verwendeten Einstellungsdatei
 mwz version
 ```

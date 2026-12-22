@@ -16,7 +16,7 @@ public enum PauseReason
 /// <summary>One measurement of the machine, taken every few seconds.</summary>
 public sealed record LoadSample(
     DateTime Time,
-    double CpuPercent,
+    double CpuPercent, // of other programs
     IReadOnlyDictionary<string, VolumeLoad> Volumes);
 
 /// <summary>Read rate of one volume: everything, and the part MediaWizz itself caused.</summary>

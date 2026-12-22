@@ -12,8 +12,9 @@ namespace MediaWizz.Windows;
 public sealed class WindowsPlatform : IPlatform
 {
     private const int JunctionSearchDepth = 4;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _mounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (long Bytes, DateTime Time)> _diskReads = new(StringComparer.OrdinalIgnoreCase);
-    private (long Idle, long Busy)? _cpu;
+    private (long Idle, long Busy, long Own)? _cpu;
 
     /// <summary>Data folder stored by "mwz install --data".</summary>
     public static string? RegistryDataDirectory()
@@ -102,6 +103,8 @@ public sealed class WindowsPlatform : IPlatform
             var guid = Call(b => GetVolumeNameForVolumeMountPointW(mount, b, b.Length));
             var online = guid is not null && Directory.Exists(path);
             var label = online ? Call(b => GetVolumeInformationW(mount, b, b.Length, out _, out _, out _, null, 0)) : null;
+            if (guid is not null)
+                _mounts[guid] = mount;
             var key = guid ?? "offline:" + mount;
             if (!result.TryGetValue(key, out var known) || (!known.Online && online))
                 result[key] = new VolumeInfo(key, mount, string.IsNullOrEmpty(label) ? mount.TrimEnd('\\') : label, online);
@@ -121,11 +124,12 @@ public sealed class WindowsPlatform : IPlatform
             return 0;
         var busy = kernel + user - idle; // kernel time includes idle time
         var previous = _cpu;
-        _cpu = (idle, busy);
+        var own = Helpers.ProcessorTime();
+        _cpu = (idle, busy, own);
         if (previous is not { } p)
             return 0;
         var total = (idle - p.Idle) + (busy - p.Busy);
-        return total <= 0 ? 0 : 100.0 * (busy - p.Busy) / total;
+        return total <= 0 ? 0 : Math.Max(0, 100.0 * (busy - p.Busy - (own - p.Own)) / total);
     }
 
     /// <summary>Read rate of the volume from the disk performance counters (all programs).</summary>
@@ -172,6 +176,82 @@ public sealed class WindowsPlatform : IPlatform
     }
 
     public IMeasurer CreateMeasurer() => new MeasureClient(Path.Combine(AppContext.BaseDirectory, "MediaWizz.exe"));
+
+    public string? FindProgram(string given, string name)
+    {
+        if (given.Length > 0)
+            return File.Exists(given) ? Path.GetFullPath(given) : null;
+        return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Prepend(AppContext.BaseDirectory)
+            .Select(f => Path.Combine(f.Trim('"'), name))
+            .FirstOrDefault(File.Exists);
+    }
+
+    public Stream OpenShared(string physicalPath) =>
+        new FileStream(physicalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
+
+    public IPlayer StartPlayer(string ffmpeg, string physicalPath, int threads, DecodeLog log) => new Player(ffmpeg, physicalPath, threads, log);
+
+    public string? ReadStream(string physicalPath, string name)
+    {
+        using var handle = CreateFileW(LongPath(physicalPath) + ":" + name, GENERIC_READ, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+        if (handle.IsInvalid)
+            return null;
+        using var stream = new FileStream(handle, FileAccess.Read, 1);
+        var buffer = new byte[4096];
+        var length = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, length).TrimStart('\ufeff');
+    }
+
+    public void WriteStream(string physicalPath, string name, string text)
+    {
+        var path = LongPath(physicalPath);
+        using var file = CreateFileW(path, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        var size = Marshal.SizeOf<FILE_BASIC_INFO>();
+        if (file.IsInvalid || !GetFileInformationByHandleEx(file, 0, out var before, size))
+            throw new System.ComponentModel.Win32Exception();
+        var readOnly = (before.FileAttributes & 1) != 0;
+        if (readOnly)
+        {
+            var writable = new FILE_BASIC_INFO { FileAttributes = before.FileAttributes & ~1u };
+            if (writable.FileAttributes == 0)
+                writable.FileAttributes = 0x80; // "normal"; 0 would mean no change
+            SetFileInformationByHandle(file, 0, ref writable, size);
+        }
+        try
+        {
+            using var handle = CreateFileW(path + ":" + name, GENERIC_WRITE, FILE_SHARE_ALL, IntPtr.Zero, CREATE_ALWAYS, 0, IntPtr.Zero);
+            if (handle.IsInvalid)
+                throw new System.ComponentModel.Win32Exception();
+            using var stream = new FileStream(handle, FileAccess.Write, 1);
+            stream.Write(System.Text.Encoding.UTF8.GetBytes(text));
+        }
+        finally
+        {
+            SetFileInformationByHandle(file, 0, ref before, size); // all four dates and the attributes
+        }
+    }
+
+    public string? RealPathOf(string path)
+    {
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) && !path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            path = LocalPathOfShare(path) ?? path;
+        using var handle = CreateFileW(LongPath(path), FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        return handle.IsInvalid ? null : RealPath(handle, guid => _mounts.GetValueOrDefault(guid));
+    }
+
+    /// <summary>\\this-computer\share\x as a local path, if the share exists here.</summary>
+    private static string? LocalPathOfShare(string path)
+    {
+        var parts = path.TrimStart('\\').Split('\\', 3);
+        if (parts.Length < 2 || !parts[0].Split('.')[0].Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+            return null;
+        using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\LanmanServer\Shares");
+        var place = (key?.GetValue(parts[1]) as string[])?.FirstOrDefault(v => v.StartsWith("Path=", StringComparison.OrdinalIgnoreCase))?[5..];
+        return place is null ? null : parts.Length == 3 ? Path.Combine(place, parts[2]) : place;
+    }
 
     public IDisposable BackgroundMode() => new Background();
 

@@ -7,8 +7,8 @@ MediaWizz looks after a large video collection on Windows. It runs as a service 
 Planned, in this order:
 
 1. **Base** (done): service, tray icon, command line, database, change journal, load protection, settings window
-2. **Measure** (this version): technical data per file, one hidden `.movie.yaml` per folder
-3. **Check**: playability (full decode), CRC32 in an NTFS stream, `.sfv` and database, bit-rot alarm, Explorer right-click
+2. **Measure** (done): technical data per file, one hidden `.movie.yaml` per folder
+3. **Check** (this version): playability (full decode), CRC32 in an NTFS stream, `.sfv` and database, bit-rot alarm, Explorer right-click
 4. **Home Assistant**: status over MQTT or webhook, commands
 5. **Tags**: controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
 6. **Explorer column**: tags as a column and in the properties
@@ -21,6 +21,9 @@ Planned, in this order:
 - A file seen on another volume after a move is marked for verification. Files on a volume that is offline are never marked as deleted.
 - Measures new and changed files with MediaInfo: codec, resolution, frame rate, bitrate, bits per pixel, encoder, audio tracks, files that end too early. This runs in a program of its own, so a broken file cannot take the service down.
 - Writes the results of a folder to a hidden `.movie.yaml` in it (name adjustable, or none). They travel with the folder and are read back instead of measuring again.
+- **Checks every video completely**, if you want: ffmpeg plays each file from start to end without output. Oddities of the container that nobody notices do not count; real faults are counted by place. The verdict is *ok*, *minor* (a few short faults), *damaged* or *unplayable*. A file that ends long before its stated duration is found too.
+- **Watches the content** with a CRC32 per file, computed in the same pass. It is kept in the database, in the NTFS stream `CRC32` of the file (as RapidCRC does; the file's dates do not change) and in an `.sfv` list per folder. Lists made by others are only added to. If size and date are unchanged but the content is not, MediaWizz raises an alarm; an older checksum that does not agree is reported and never overwritten. Files are compared again after being moved to another volume and otherwise every 180 days.
+- "Check with MediaWizz" in the Explorer menu of media files and folders. The tray icon reports the result and lists the problems.
 - **Load protection.** "Idle" means spare capacity, not "nobody at the keyboard": a volume is left alone while other programs read from it (receivers over SMB, players, copies), all work pauses while the processor is busy and during quiet hours, and work resumes only after a calm period. MediaWizz itself runs with the lowest processor and I/O priority.
 - Backs up its database every day (the last 7 are kept).
 
@@ -44,6 +47,7 @@ Everything specific to a collection is a setting, not code. The settings window 
 - **General**: language (Windows display language, German, English), data folder
 - **Collection**: folders to watch, folder names to skip anywhere, media file extensions, name of the results file
 - **Folder layout**: how the folders below a watched folder are organised
+- **Checking**: check videos completely, checksums, where to store them, ffmpeg
 - **Load protection**: processor limit, read limit for other programs, calm period, quiet hours
 - **Tags**: the tag vocabulary (arrives with part 5)
 
@@ -72,6 +76,21 @@ part_folders:
 
 `kind` is `Movie` (one movie per folder) or `Clips` (a folder of loose files). Folders inside a movie folder that hold its parts (CD1, VIDEO_TS, BDMV …) are listed under `part_folders`; they belong to the movie above them. The settings window has a box to try a folder against the patterns.
 
+### Checking
+
+```yaml
+check:
+  playback: true            # play every file completely and note faults
+  checksums: true           # CRC32
+  checksum_stream: true     # NTFS stream CRC32
+  checksum_sfv: true        # .sfv per folder
+  verify_after_days: 180    # 0: never
+  ffmpeg: D:\Tools\ffmpeg.exe
+  threads: 4
+```
+
+[ffmpeg](https://ffmpeg.org) is not included; version 6.1 or later is needed. Without a path MediaWizz searches its own folder and PATH. A complete check reads every byte once: expect days to weeks for a large collection. It pauses and resumes with the load protection.
+
 ### Load protection
 
 ```yaml
@@ -89,6 +108,9 @@ load:
 mwz status      what the service is doing, per volume
 mwz pause       pause all work
 mwz resume      resume
+mwz check PATH  check a file or folder now
+mwz problems    list files with problems
+mwz accept PATH take the present content of a file as good
 mwz settings    path of the settings file in use
 mwz version
 ```

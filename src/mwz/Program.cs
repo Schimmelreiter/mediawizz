@@ -26,6 +26,9 @@ internal static class Program
                 "status" => await Status(),
                 "pause" => await Simple("pause", "cli.paused"),
                 "resume" => await Simple("resume", "cli.resumed"),
+                "check" => await Send("check", args.ElementAtOrDefault(1), r => Text.Get("check.requested", r.Count)),
+                "accept" => await Send("accept", args.ElementAtOrDefault(1), _ => Text.Get("check.accepted")),
+                "problems" => await Problems(),
                 "settings" => Print(DataLocation.SettingsFile(DataLocation.Resolve(Option(args, "--data"), WindowsPlatform.RegistryDataDirectory))),
                 "install" => Install(Option(args, "--data")),
                 "uninstall" => Uninstall(),
@@ -66,6 +69,10 @@ internal static class Program
         Console.WriteLine($"MediaWizz {s.Version}: {s.StateText}");
         Console.WriteLine(Text.Get("status.files", s.Files));
         Console.WriteLine(Text.Get("status.queue", s.Waiting));
+        Console.WriteLine(Text.Get("status.tocheck", s.ToCheck, s.BytesToCheck / 1e12));
+        Console.WriteLine(Text.Get("status.problems", s.Problems));
+        if (s.Hint is { } hint)
+            Console.WriteLine(hint);
         foreach (var v in s.Volumes)
             Console.WriteLine("  " + Text.Get("status.volume", $"{v.Name} ({v.Mount})", v.Text));
         Console.WriteLine($"{Text.Get("settings.datadir")}: {s.DataDirectory}");
@@ -76,6 +83,54 @@ internal static class Program
                 Console.WriteLine("  " + e);
         }
         return 0;
+    }
+
+    private static async Task<int> Send(string command, string? path, Func<PipeResponse, string> done)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return Fail(Text.Get("cli.usage"));
+        var response = await Pipe.AskAsync(new PipeRequest(command, Path: Path.GetFullPath(path)), TimeSpan.FromSeconds(30));
+        if (response is null)
+            return Fail(Text.Get("cli.noservice"));
+        return response.Ok ? Print(done(response)) : Fail(response.Error ?? "");
+    }
+
+    private static async Task<int> Problems()
+    {
+        var response = await Pipe.AskAsync(new PipeRequest("problems"), TimeSpan.FromSeconds(30));
+        if (response?.Problems is not { } list)
+            return Fail(Text.Get("cli.noservice"));
+        foreach (var p in list)
+            Console.WriteLine($"{Text.Get("problem." + p.Kind)}\t{p.Path}\t{p.Detail}");
+        if (list.Count == 0)
+            Console.WriteLine(Text.Get("problems.none"));
+        return 0;
+    }
+
+    private const string ShellVerb = "MediaWizz.Check";
+
+    private static IEnumerable<string> ShellPlaces() =>
+        new Settings().Extensions.Select(e => $@"SOFTWARE\Classes\SystemFileAssociations\{e}\shell\{ShellVerb}")
+            .Append($@"SOFTWARE\Classes\Directory\shell\{ShellVerb}");
+
+    /// <summary>"Check with MediaWizz" in the Explorer menu of media files and folders.</summary>
+    private static void AddShellMenu(string exe)
+    {
+        foreach (var place in ShellPlaces())
+        {
+            using var key = Registry.LocalMachine.CreateSubKey(place);
+            key.SetValue(null, Text.Get("shell.check"));
+            key.SetValue("Icon", $"\"{exe}\",0");
+            key.SetValue("MultiSelectModel", "Player"); // no limit of 15 files
+            using var command = key.CreateSubKey("command");
+            command.SetValue(null, $"\"{exe}\" check \"%1\"");
+        }
+    }
+
+    private static void RemoveShellMenu()
+    {
+        foreach (var place in ShellPlaces())
+            Registry.LocalMachine.DeleteSubKeyTree(place, throwOnMissingSubKey: false);
     }
 
     private static async Task<int> Simple(string command, string doneKey)
@@ -119,6 +174,7 @@ internal static class Program
         Sc("failure", ServiceName, "reset=", "86400", "actions=", "restart/60000/restart/60000/restart/600000");
         Sc("start", ServiceName);
 
+        AddShellMenu(exe);
         using (var run = Registry.LocalMachine.CreateSubKey(RunKey))
             run.SetValue("MediaWizz", $"\"{exe}\" tray");
         // Over SSH there is no desktop; the tray then starts at the next sign-in.
@@ -133,6 +189,7 @@ internal static class Program
             return Fail(Text.Get("cli.admin"));
         Sc("stop", ServiceName);
         Sc("delete", ServiceName);
+        RemoveShellMenu();
         using (var run = Registry.LocalMachine.OpenSubKey(RunKey, writable: true))
             run?.DeleteValue("MediaWizz", throwOnMissingValue: false);
         return Print(Text.Get("cli.uninstalled", DataLocation.Resolve(null, WindowsPlatform.RegistryDataDirectory)));

@@ -30,6 +30,22 @@ public static class Text
         return args.Length == 0 ? text : string.Format(CultureInfo.CurrentCulture, text, args);
     }
 
+    /// <summary>One line about a check result: where the file ends, how many places are faulty, the first message.</summary>
+    public static string Describe(FileReport? file)
+    {
+        if (file?.Check is not { } check)
+            return "";
+        static string Clock(double seconds) => TimeSpan.FromSeconds((long)seconds).ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture);
+        var parts = new List<string>();
+        if (check.EndsEarly)
+            parts.Add(Get("describe.ends", Clock(check.Decoded ?? 0), Clock(file.Duration ?? 0)));
+        if (check.Spots > 0 && check.Result != PlayState.Unplayable)
+            parts.Add(Get("describe.spots", check.Spots));
+        if (check.Messages.Count > 0)
+            parts.Add(check.Messages[0]);
+        return string.Join("; ", parts);
+    }
+
     internal static IReadOnlyCollection<string> GermanKeys => German.Keys;
     internal static IReadOnlyCollection<string> EnglishKeys => English.Keys;
 
@@ -40,6 +56,43 @@ public static class Text
         ["state.ready"] = "ready",
         ["state.walking"] = "listing files",
         ["state.measuring"] = "measuring",
+        ["state.checking"] = "checking",
+        ["hint.ffmpeg"] = "ffmpeg.exe was not found, so files are not played. Set its path in the settings (Checking).",
+        ["status.tocheck"] = "To be checked: {0:N0} ({1:0.0} TB)",
+        ["status.problems"] = "Problems: {0:N0}",
+        ["notice.good"] = "{0}: no faults",
+        ["notice.bad"] = "{0}: faulty, see the list of problems",
+        ["notice.done"] = "Check finished: {0:N0} files, {1:N0} with problems",
+        ["notice.corrupt"] = "{0}: the content has changed by itself. The drive or the file is damaged.",
+        ["check.outside"] = "Not part of the watched collection: {0}",
+        ["check.nothing"] = "Nothing to do for {0}",
+        ["check.requested"] = "{0:N0} files will be checked next.",
+        ["check.accepted"] = "The present content is now taken as good.",
+        ["shell.check"] = "Check with MediaWizz",
+        ["problem.damaged"] = "damaged",
+        ["problem.unplayable"] = "not playable",
+        ["problem.mismatch"] = "differs from older checksum",
+        ["problem.corrupt"] = "content changed by itself",
+        ["describe.ends"] = "ends at {0} of {1}",
+        ["describe.spots"] = "faults in {0:N0} places",
+        ["problems.title"] = "MediaWizz – problems",
+        ["problems.none"] = "No problems found.",
+        ["problems.file"] = "File",
+        ["problems.kind"] = "Problem",
+        ["problems.detail"] = "Details",
+        ["problems.show"] = "Show in Explorer",
+        ["problems.again"] = "Check again",
+        ["problems.accept"] = "Accept present content",
+        ["tray.problems"] = "Problems ({0:N0})…",
+        ["settings.check"] = "Checking",
+        ["settings.check.playback"] = "Check videos completely for playability and faults",
+        ["settings.check.checksums"] = "Compute checksums (CRC32) and watch for changed content",
+        ["settings.check.stream"] = "Store the checksum with the file (NTFS stream, as RapidCRC does)",
+        ["settings.check.sfv"] = "Keep a checksum list (.sfv) in every folder",
+        ["settings.check.verify"] = "Verify checksums again after (days, 0 = never)",
+        ["settings.check.ffmpeg"] = "ffmpeg.exe (empty: search in PATH)",
+        ["settings.check.threads"] = "Processor threads per video",
+        ["settings.browse"] = "Browse…",
         ["state.paused"] = "Paused",
         ["state.offline"] = "Service not running",
         ["reason.user"] = "paused by hand",
@@ -88,6 +141,9 @@ public static class Text
               status                 Show what the service is doing
               pause                  Pause all work
               resume                 Resume work
+              check PATH             Check a file or folder of the collection now
+              problems               List files with problems
+              accept PATH            Take the present content of a file as good
               settings               Show the settings file in use
               install [--data DIR]   Register the service and the tray (administrator)
               uninstall              Remove the service and the tray autostart (administrator)
@@ -130,6 +186,43 @@ public static class Text
         ["state.ready"] = "bereit",
         ["state.walking"] = "erfasst Dateien",
         ["state.measuring"] = "vermisst",
+        ["state.checking"] = "prüft",
+        ["hint.ffmpeg"] = "ffmpeg.exe wurde nicht gefunden, daher wird nichts auf Abspielbarkeit geprüft. Den Pfad in den Einstellungen (Prüfen) angeben.",
+        ["status.tocheck"] = "Noch zu prüfen: {0:N0} ({1:0.0} TB)",
+        ["status.problems"] = "Probleme: {0:N0}",
+        ["notice.good"] = "{0}: fehlerfrei",
+        ["notice.bad"] = "{0}: fehlerhaft, siehe Liste der Probleme",
+        ["notice.done"] = "Prüfung fertig: {0:N0} Dateien, {1:N0} mit Problemen",
+        ["notice.corrupt"] = "{0}: Der Inhalt hat sich von selbst verändert. Laufwerk oder Datei ist beschädigt.",
+        ["check.outside"] = "Gehört nicht zur überwachten Sammlung: {0}",
+        ["check.nothing"] = "Nichts zu tun für {0}",
+        ["check.requested"] = "{0:N0} Dateien werden als Nächstes geprüft.",
+        ["check.accepted"] = "Der jetzige Inhalt gilt nun als richtig.",
+        ["shell.check"] = "Mit MediaWizz prüfen",
+        ["problem.damaged"] = "beschädigt",
+        ["problem.unplayable"] = "nicht abspielbar",
+        ["problem.mismatch"] = "weicht von älterer Prüfsumme ab",
+        ["problem.corrupt"] = "Inhalt von selbst verändert",
+        ["describe.ends"] = "endet bei {0} von {1}",
+        ["describe.spots"] = "Fehler an {0:N0} Stellen",
+        ["problems.title"] = "MediaWizz – Probleme",
+        ["problems.none"] = "Keine Probleme gefunden.",
+        ["problems.file"] = "Datei",
+        ["problems.kind"] = "Problem",
+        ["problems.detail"] = "Einzelheiten",
+        ["problems.show"] = "Im Explorer zeigen",
+        ["problems.again"] = "Erneut prüfen",
+        ["problems.accept"] = "Jetzigen Inhalt übernehmen",
+        ["tray.problems"] = "Probleme ({0:N0})…",
+        ["settings.check"] = "Prüfen",
+        ["settings.check.playback"] = "Videos vollständig auf Abspielbarkeit und Fehler prüfen",
+        ["settings.check.checksums"] = "Prüfsummen (CRC32) berechnen und auf veränderten Inhalt achten",
+        ["settings.check.stream"] = "Prüfsumme an der Datei speichern (NTFS-Stream, wie RapidCRC)",
+        ["settings.check.sfv"] = "In jedem Ordner eine Prüfsummenliste (.sfv) führen",
+        ["settings.check.verify"] = "Prüfsummen erneut vergleichen nach (Tagen, 0 = nie)",
+        ["settings.check.ffmpeg"] = "ffmpeg.exe (leer: im PATH suchen)",
+        ["settings.check.threads"] = "Prozessor-Threads je Video",
+        ["settings.browse"] = "Durchsuchen…",
         ["state.paused"] = "Pausiert",
         ["state.offline"] = "Dienst läuft nicht",
         ["reason.user"] = "von Hand angehalten",
@@ -178,6 +271,9 @@ public static class Text
               status                 Zeigt, was der Dienst gerade tut
               pause                  Hält alle Arbeiten an
               resume                 Setzt die Arbeiten fort
+              check PFAD             Prüft eine Datei oder einen Ordner der Sammlung sofort
+              problems               Listet Dateien mit Problemen
+              accept PFAD            Übernimmt den jetzigen Inhalt einer Datei als richtig
               settings               Zeigt die verwendete Einstellungsdatei
               install [--data DIR]   Richtet Dienst und Tray ein (Administrator)
               uninstall              Entfernt Dienst und Tray-Autostart (Administrator)

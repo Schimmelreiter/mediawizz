@@ -70,6 +70,9 @@ public static class FolderFile
             o.Append("- name: ").Append(Quote(f.Name)).Append('\n');
             Line(o, 2, "size", f.Size);
             Line(o, 2, "modified", f.Modified);
+            Line(o, 2, "crc32", f.Crc32);
+            Line(o, 2, "verified", f.Verified);
+            Line(o, 2, "crc_problem", f.CrcProblem);
             Line(o, 2, "measured", f.Measured);
             Line(o, 2, "error", f.Error);
             if (f.Truncated)
@@ -109,7 +112,12 @@ public static class FolderFile
             {
                 o.Append("  check:\n");
                 Line(o, 4, "time", c.Time);
+                Line(o, 4, "result", c.Result);
                 Line(o, 4, "errors", c.Errors);
+                Line(o, 4, "spots", c.Spots);
+                Line(o, 4, "decoded", c.Decoded);
+                if (c.EndsEarly)
+                    Line(o, 4, "ends_early", true);
                 if (c.Messages.Count > 0)
                 {
                     o.Append("    messages:\n");
@@ -128,7 +136,6 @@ public static class FolderFile
     /// </summary>
     public static bool Save(string path, IReadOnlyCollection<FileReport> files)
     {
-        var folder = new DirectoryInfo(Path.GetDirectoryName(path)!);
         var old = File.Exists(path) ? File.ReadAllText(path) : null;
         if (files.Count == 0 && (old is null || !old.StartsWith(Header, StringComparison.Ordinal)))
             return false;
@@ -136,18 +143,23 @@ public static class FolderFile
         if (text == old)
             return false;
 
-        var (written, accessed) = (folder.LastWriteTimeUtc, folder.LastAccessTimeUtc);
         if (text is null)
-        {
-            File.Delete(path);
-        }
+            KeepingDates(Path.GetDirectoryName(path)!, () => File.Delete(path));
         else
+            Replace(path, new UTF8Encoding(false).GetBytes(text), hidden: true);
+        return true;
+    }
+
+    /// <summary>Writes a file as a whole or not at all, without touching the dates of its folder.</summary>
+    internal static void Replace(string path, byte[] content, bool hidden) =>
+        KeepingDates(Path.GetDirectoryName(path)!, () =>
         {
             var temp = path + ".tmp";
             try
             {
-                File.WriteAllText(temp, text, new UTF8Encoding(false));
-                File.SetAttributes(temp, File.GetAttributes(temp) | FileAttributes.Hidden);
+                File.WriteAllBytes(temp, content);
+                if (hidden)
+                    File.SetAttributes(temp, File.GetAttributes(temp) | FileAttributes.Hidden);
                 File.Move(temp, path, overwrite: true);
             }
             catch
@@ -155,10 +167,14 @@ public static class FolderFile
                 try { File.Delete(temp); } catch (IOException) { }
                 throw;
             }
-        }
-        Directory.SetLastWriteTimeUtc(folder.FullName, written);
-        Directory.SetLastAccessTimeUtc(folder.FullName, accessed);
-        return true;
+        });
+
+    internal static void KeepingDates(string folder, Action action)
+    {
+        var (written, accessed) = (Directory.GetLastWriteTimeUtc(folder), Directory.GetLastAccessTimeUtc(folder));
+        action();
+        Directory.SetLastWriteTimeUtc(folder, written);
+        Directory.SetLastAccessTimeUtc(folder, accessed);
     }
 
     private static void Line(StringBuilder o, int indent, string key, object? value)
