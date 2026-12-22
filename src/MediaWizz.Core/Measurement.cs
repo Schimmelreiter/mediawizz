@@ -123,6 +123,8 @@ public static class MediaInfoReport
         {
             report.Truncated |= IsTruncated(v);
             var bits = Num(v, "BitRate");
+            if (bits > 500_000_000)
+                bits = null; // a DVD menu of a single picture, "played" in no time
             var estimated = false;
             if (bits is null or <= 0 && report.BitrateKbit is { } total)
             {

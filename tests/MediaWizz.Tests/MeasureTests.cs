@@ -33,6 +33,10 @@ public class MediaInfoReportTests
         Assert.True(r.Video.BitrateEstimated);
     }
 
+    [Fact]
+    public void Absurd_bitrates_are_dropped() =>
+        Assert.True(MediaInfoReport.Parse(Mpeg1.Replace("1150000", "4211575000")).Video!.BitrateKbit < 2000);
+
     [Theory]
     [InlineData("{}")]
     [InlineData("{\"media\":null}")]
