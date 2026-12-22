@@ -144,6 +144,12 @@ public static class Text
               check PATH             Check a file or folder of the collection now
               problems               List files with problems
               accept PATH            Take the present content of a file as good
+              tags [PATH]            Show the tags of a file or folder, without PATH the whole vocabulary
+              tag PATH TAG…          Add tags (--new: also words the vocabulary does not have yet)
+              untag PATH TAG…        Remove tags
+              retag OLD NEW          Rename a tag everywhere; OLD stays as a synonym
+              find TAG               List the files with a tag
+              import-tags PATH       Take over tags from VideoTags, descript.ion or KDE
               settings               Show the settings file in use
               install [--data DIR]   Register the service and the tray (administrator)
               uninstall              Remove the service and the tray autostart (administrator)
@@ -215,6 +221,18 @@ public static class Text
         ["held.QuietHours"] = "quiet hours",
         ["held.Cpu"] = "processor busy",
         ["held.ForeignReads"] = "other programs are reading",
+        ["tags.unknown"] = "The vocabulary has no tag '{0}'. Add it with --new.",
+        ["tags.unknown.similar"] = "The vocabulary has no tag '{0}'. Did you mean: {1}? Otherwise add it with --new.",
+        ["tags.changed"] = "Tags changed in {0:N0} files.",
+        ["tags.none"] = "No tags.",
+        ["tags.automatic"] = "automatic: {0}",
+        ["tags.free"] = "not in the vocabulary",
+        ["kind.Genre"] = "Genre",
+        ["kind.Term"] = "Sub-term",
+        ["kind.Performer"] = "Performer",
+        ["kind.Studio"] = "Studio",
+        ["kind.Series"] = "Series",
+        ["kind.Free"] = "Free tag",
         ["held.Offline"] = "offline",
     };
 
@@ -313,6 +331,12 @@ public static class Text
               check PFAD             Prüft eine Datei oder einen Ordner der Sammlung sofort
               problems               Listet Dateien mit Problemen
               accept PFAD            Übernimmt den jetzigen Inhalt einer Datei als richtig
+              tags [PFAD]            Zeigt die Tags einer Datei oder eines Ordners, ohne PFAD den ganzen Wortschatz
+              tag PFAD TAG…          Fügt Tags hinzu (--new: auch Wörter, die noch nicht im Wortschatz stehen)
+              untag PFAD TAG…        Entfernt Tags
+              retag ALT NEU          Benennt ein Tag überall um; ALT bleibt als Synonym
+              find TAG               Listet die Dateien mit einem Tag
+              import-tags PFAD       Übernimmt Tags aus VideoTags, descript.ion oder KDE
               settings               Zeigt die verwendete Einstellungsdatei
               install [--data DIR]   Richtet Dienst und Tray ein (Administrator)
               uninstall              Entfernt Dienst und Tray-Autostart (Administrator)
@@ -384,6 +408,18 @@ public static class Text
         ["held.QuietHours"] = "Ruhezeit",
         ["held.Cpu"] = "Prozessor ausgelastet",
         ["held.ForeignReads"] = "andere Programme lesen",
+        ["tags.unknown"] = "Der Wortschatz kennt „{0}“ nicht. Mit --new aufnehmen.",
+        ["tags.unknown.similar"] = "Der Wortschatz kennt „{0}“ nicht. Gemeint: {1}? Sonst mit --new aufnehmen.",
+        ["tags.changed"] = "Tags bei {0:N0} Dateien geändert.",
+        ["tags.none"] = "Keine Tags.",
+        ["tags.automatic"] = "automatisch: {0}",
+        ["tags.free"] = "nicht im Wortschatz",
+        ["kind.Genre"] = "Genre",
+        ["kind.Term"] = "Unterbegriff",
+        ["kind.Performer"] = "Darsteller",
+        ["kind.Studio"] = "Studio",
+        ["kind.Series"] = "Serie",
+        ["kind.Free"] = "Freies Tag",
         ["held.Offline"] = "nicht erreichbar",
     };
 }

@@ -1,0 +1,368 @@
+using System.Text.RegularExpressions;
+
+namespace MediaWizz;
+
+public sealed record TaggedFile(string Path, IReadOnlyList<string> Tags, IReadOnlyList<string> Automatic);
+
+public sealed record TagCount(string Tag, TagKind? Kind, long Files);
+
+/// <summary>
+/// Tags: kept in the database, and copied to the places other programs read.
+/// Only the service writes them, one change after the other.
+/// </summary>
+public sealed partial class Engine
+{
+    private const string TagStream = "xdg.tags";
+    private const int MostFiles = 2000;
+    private readonly Lock _tagGate = new();
+    private Task _tagWork = Task.CompletedTask;
+
+    /// <summary>What has to be written for a file, or for a movie as a whole.</summary>
+    private sealed record TagChange(FileRecord File, List<string> Tags);
+
+    private (Settings Settings, Vocabulary Words) TagRules()
+    {
+        lock (_gate)
+            return (_settings, new Vocabulary(_settings.Tags.Vocabulary));
+    }
+
+    private static LayoutMatch? MatchOf(string path, Settings settings, FolderLayout layout, out string root)
+    {
+        var folder = FolderOf(path);
+        root = settings.Roots.FirstOrDefault(r => LibraryPaths.IsUnder(folder, r)) ?? "";
+        return root.Length == 0 ? null : layout.Match(folder[root.Length..]);
+    }
+
+    private static List<string> AutomaticTags(LayoutMatch? match, Vocabulary words) =>
+        Tag.Distinct(match?.AutomaticTags().Select(words.Proper) ?? []);
+
+    private PipeResponse ShowTags(string? path)
+    {
+        if (_db is not { } db || LogicalOf(path) is not { } logical)
+            return new PipeResponse(false, Text.Get("check.outside", path ?? ""));
+        var (settings, words) = TagRules();
+        var layout = settings.CreateFolderLayout();
+        var single = db.Find(logical) is not null;
+        var files = db.TaggedUnder(logical, untagged: single);
+        return new PipeResponse(true, Count: files.Count, Files: files.Take(MostFiles)
+            .Select(f => new TaggedFile(f.File.Path, f.Tags, AutomaticTags(MatchOf(f.File.Path, settings, layout, out _), words))).ToList());
+    }
+
+    private PipeResponse FindTag(string? word)
+    {
+        if (_db is not { } db)
+            return new PipeResponse(false);
+        var files = db.FilesWithTag(TagRules().Words.Proper(word ?? ""));
+        return new PipeResponse(true, Count: files.Count, Files: files.Take(MostFiles).Select(f => new TaggedFile(f.File.Path, f.Tags, [])).ToList());
+    }
+
+    private PipeResponse ListTags()
+    {
+        var (settings, words) = TagRules();
+        var counts = (_db?.CountTags() ?? []).ToDictionary(c => c.Tag, c => c.Files, StringComparer.OrdinalIgnoreCase);
+        var list = settings.Tags.Vocabulary.Select(e => new TagCount(e.Name, e.Kind, counts.GetValueOrDefault(e.Name)))
+            .Concat(counts.Where(c => words.Find(c.Key) is null).Select(c => new TagCount(c.Key, null, c.Value)))
+            .OrderByDescending(c => c.Files).ThenBy(c => c.Tag, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return new PipeResponse(true, Count: list.Count, TagCounts: list);
+    }
+
+    private void Save(Settings settings)
+    {
+        settings.SaveTo(SettingsFile);
+        ApplySettings(settings);
+    }
+
+    /// <summary>Adds words to the vocabulary that are not in it yet.</summary>
+    private void Learn(IEnumerable<string> tags)
+    {
+        Settings settings;
+        lock (_gate)
+            settings = _settings.Copy();
+        var words = new Vocabulary(settings.Tags.Vocabulary);
+        var fresh = Tag.Distinct(tags.Select(Tag.Clean)).Where(t => words.Find(t) is null).ToList();
+        if (fresh.Count == 0)
+            return;
+        settings.Tags.Vocabulary.AddRange(fresh.Select(t => new TagEntry { Name = t }));
+        Save(settings);
+        _log.Info($"new tags: {string.Join(", ", fresh)}");
+    }
+
+    internal PipeResponse ChangeTags(PipeRequest request)
+    {
+        if (_db is not { } db)
+            return new PipeResponse(false);
+        lock (_tagGate)
+        {
+            var add = Tag.Distinct((request.Add ?? []).Select(Tag.Clean));
+            if (request.New)
+                Learn(add);
+            var (_, words) = TagRules();
+            foreach (var tag in add)
+            {
+                if (words.Find(tag) is not null)
+                    continue;
+                var similar = words.Similar(tag);
+                return new PipeResponse(false, similar.Count > 0
+                    ? Text.Get("tags.unknown.similar", tag, string.Join(", ", similar)) : Text.Get("tags.unknown", tag));
+            }
+            add = Tag.Distinct(add.Select(words.Proper));
+            var remove = Tag.Distinct((request.Remove ?? []).SelectMany(t => new[] { Tag.Clean(t), words.Proper(t) }));
+            var changes = new List<TagChange>();
+            foreach (var path in request.Paths ?? [])
+            {
+                if (LogicalOf(path) is not { } logical)
+                    return new PipeResponse(false, Text.Get("check.outside", path));
+                foreach (var (file, tags) in db.TaggedUnder(logical, untagged: true))
+                {
+                    var now = Tag.Distinct(tags.Where(t => !remove.Contains(t, StringComparer.OrdinalIgnoreCase)).Concat(add));
+                    if (!now.SequenceEqual(tags))
+                        changes.Add(new TagChange(file, now));
+                }
+            }
+            Store(db, changes);
+            return new PipeResponse(true, Count: changes.Count);
+        }
+    }
+
+    /// <summary>Gives a tag another name, or joins it with an existing one. The old name stays as a synonym.</summary>
+    internal PipeResponse RenameTag(string? from, string? to)
+    {
+        var (old, name) = (Tag.Clean(from), Tag.Clean(to));
+        if (_db is not { } db || old.Length == 0 || name.Length == 0)
+            return new PipeResponse(false, Text.Get("tags.unknown", from ?? ""));
+        lock (_tagGate)
+        {
+            Settings settings;
+            lock (_gate)
+                settings = _settings.Copy();
+            var list = settings.Tags.Vocabulary;
+            var words = new Vocabulary(list);
+            var entry = words.Find(old);
+            if (entry is null && db.FilesWithTag(old).Count == 0)
+                return new PipeResponse(false, Text.Get("tags.unknown", old));
+            old = entry?.Name ?? old;
+            var target = words.Find(name);
+            if (target is null || target == entry)
+            {
+                // A new name for the same thing.
+                if (entry is null)
+                    list.Add(entry = new TagEntry());
+                foreach (var child in list.Where(e => Tag.Same(e.Parent, old)))
+                    child.Parent = name;
+                entry.Name = name;
+                entry.Synonyms = [.. entry.Synonyms.Where(s => !Tag.Same(s, name)), old];
+            }
+            else
+            {
+                name = target.Name;
+                target.Synonyms = [.. target.Synonyms, .. entry?.Synonyms ?? [], old];
+                if (entry is not null)
+                    list.Remove(entry);
+                foreach (var child in list.Where(e => Tag.Same(e.Parent, old)))
+                    child.Parent = child == target ? "" : name;
+            }
+            var problems = settings.Normalise();
+            if (problems.Count > 0)
+                return new PipeResponse(false, string.Join("; ", problems));
+            var changes = db.FilesWithTag(old)
+                .Select(f => new TagChange(f.File, Tag.Distinct(f.Tags.Select(t => Tag.Same(t, old) ? name : t)))).ToList();
+            Save(settings);
+            Store(db, changes);
+            return new PipeResponse(true, Count: changes.Count);
+        }
+    }
+
+    /// <summary>
+    /// Takes over tags that others left with the files: the stream, else the
+    /// Tags.txt of VideoTags, else descript.ion. New words enter the vocabulary.
+    /// </summary>
+    internal PipeResponse ImportTags(string? path)
+    {
+        if (_db is not { } db || LogicalOf(path) is not { } logical)
+            return new PipeResponse(false, Text.Get("check.outside", path ?? ""));
+        LibraryPaths paths;
+        lock (_gate)
+            paths = _paths;
+        lock (_tagGate)
+        {
+            var found = new List<(FileRecord File, List<string> Old, List<string> Tags)>();
+            foreach (var folder in db.TaggedUnder(logical, untagged: true).GroupBy(f => FolderOf(f.File.Path), StringComparer.OrdinalIgnoreCase))
+            {
+                if (paths.ToPhysical(folder.Key) is not { } physical || !Directory.Exists(physical))
+                    continue;
+                var list = LoadTagsTxt(Path.Combine(physical, "Tags.txt"));
+                var descript = DescriptFile.Load(physical);
+                foreach (var (file, old) in folder)
+                {
+                    var name = file.Path[(file.Path.LastIndexOf('\\') + 1)..];
+                    var tags = StreamTags(Path.Combine(physical, name));
+                    if (tags.Count == 0)
+                        tags = list.GetValueOrDefault(name) ?? descript.GetValueOrDefault(name) ?? [];
+                    if (tags.Count > 0)
+                        found.Add((file, old, tags));
+                }
+            }
+            Learn(found.SelectMany(f => f.Tags));
+            var words = TagRules().Words;
+            var changes = found.Select(f => (f.File, f.Old, Now: Tag.Distinct(f.Old.Concat(f.Tags.Select(words.Proper)))))
+                .Where(f => !f.Now.SequenceEqual(f.Old)).Select(f => new TagChange(f.File, f.Now)).ToList();
+            Store(db, changes);
+            _log.Info($"tags taken over below {logical}: {changes.Count} files");
+            return new PipeResponse(true, Count: changes.Count);
+        }
+    }
+
+    internal static Dictionary<string, List<string>> LoadTagsTxt(string path)
+    {
+        var all = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (!File.Exists(path))
+                return all;
+            foreach (var line in File.ReadLines(path))
+            {
+                var colon = line.IndexOf(':');
+                if (colon <= 0 || line[0] is ';' or '#')
+                    continue;
+                if (Tag.Split(line[(colon + 1)..]) is { Count: > 0 } tags)
+                    all[line[..colon].Trim().Trim('"')] = tags;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+        return all;
+    }
+
+    private List<string> StreamTags(string physical)
+    {
+        try
+        {
+            return Tag.Split(_platform.ReadStream(physical, TagStream));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>A file that is new here may bring its tags along: from the folder file, or in its stream.</summary>
+    private void WelcomeTags(Database db, FileRecord file, string physical, IReadOnlyList<string>? known)
+    {
+        if (db.TagsOf(file.Id).Count > 0)
+            return;
+        var tags = known is { Count: > 0 } ? known : StreamTags(physical);
+        if (tags.Count > 0)
+            db.SetTags(file, Tag.Distinct(tags.Select(TagRules().Words.Proper)));
+    }
+
+    // ---- writing ----------------------------------------------------------
+
+    private void Store(Database db, List<TagChange> changes)
+    {
+        if (changes.Count == 0)
+            return;
+        var (settings, words) = TagRules();
+        var layout = settings.CreateFolderLayout();
+        LibraryPaths paths;
+        lock (_gate)
+            paths = _paths;
+
+        // The .nfo speaks for the movie, which may consist of several files.
+        var movies = new Dictionary<string, (string? Genre, string Title, List<string> Before, List<string> First)>(StringComparer.OrdinalIgnoreCase);
+        List<string> MovieTags(string folder) => Tag.Distinct(db.TaggedUnder(folder).SelectMany(f => f.Tags));
+        if (settings.Tags.Nfo != NfoMode.Off)
+        {
+            foreach (var change in changes)
+            {
+                if (MatchOf(change.File.Path, settings, layout, out var root) is not { Layout.Kind: ContentKind.Movie, MovieFolder: { } relative } match)
+                    continue;
+                var folder = $@"{root}\{relative}";
+                if (!movies.TryGetValue(folder, out var movie))
+                {
+                    var automatic = AutomaticTags(match, words);
+                    var genre = match.Layout.GenreAsTag && match.Genre is { } g ? words.Proper(g) : null;
+                    movies[folder] = movie = (genre, match.Movie ?? relative, words.WithParents(MovieTags(folder)), []);
+                    movie.First.AddRange(automatic);
+                }
+            }
+        }
+
+        foreach (var change in changes)
+            db.SetTags(change.File, change.Tags);
+
+        var after = movies.ToDictionary(m => m.Key, m => words.WithParents(MovieTags(m.Key)), StringComparer.OrdinalIgnoreCase);
+        _tagWork = _tagWork.ContinueWith(_ =>
+        {
+            foreach (var change in changes)
+                Attempt(change.File.Path, () => WriteTags(paths, settings.Tags, change));
+            foreach (var (folder, movie) in movies)
+            {
+                (string, bool) Kind(string t) => (t, t == movie.Genre || words.Find(t)?.Kind == TagKind.Genre);
+                var before = Tag.Distinct(movie.Before).Select(Kind).ToList();
+                var now = Tag.Distinct(movie.First.Concat(after[folder])).Select(Kind).ToList();
+                Attempt(folder, () => WriteNfo(paths, settings, folder, movie.Title, before, now));
+            }
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+
+    /// <summary>For the tests, which have no pipe.</summary>
+    internal PipeResponse Handle(PipeRequest request) => HandleAsync(request).GetAwaiter().GetResult();
+
+    /// <summary>For the tests: until everything has been written.</summary>
+    internal void FinishTags() => _tagWork.Wait();
+
+    private void Attempt(string path, Action write)
+    {
+        try
+        {
+            write();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            _log.Warn($"{path}: {e.Message}");
+        }
+    }
+
+    private void WriteTags(LibraryPaths paths, TagSettings settings, TagChange change)
+    {
+        if (paths.ToPhysical(change.File.Path) is not { } physical || !File.Exists(physical))
+            return;
+        if (settings.Stream)
+        {
+            if (change.Tags.Count > 0)
+                _platform.WriteStream(physical, TagStream, string.Join(',', change.Tags));
+            else
+                _platform.DeleteStream(physical, TagStream);
+        }
+        if (settings.Descript)
+            DescriptFile.Save(Path.GetDirectoryName(physical)!, Path.GetFileName(physical), change.Tags);
+    }
+
+    private static void WriteNfo(LibraryPaths paths, Settings settings, string logical, string title,
+        List<(string, bool)> before, List<(string, bool)> now)
+    {
+        if (paths.ToPhysical(logical) is not { } folder || !Directory.Exists(folder))
+            return;
+        var movie = Path.Combine(folder, "movie.nfo");
+        var candidates = Directory.EnumerateFiles(folder).Where(f => settings.IsMediaFile(f))
+            .Select(f => Path.ChangeExtension(f, ".nfo")).Append(movie).Where(File.Exists);
+        foreach (var file in candidates)
+        {
+            if (new FileInfo(file).Length > 4 * 1024 * 1024)
+                continue;
+            var raw = File.ReadAllBytes(file);
+            if (NfoFile.IsReadable(raw))
+            {
+                if (NfoFile.Update(raw, before, now) is { } changed)
+                    FolderFile.Replace(file, changed, hidden: (File.GetAttributes(file) & FileAttributes.Hidden) != 0);
+                return;
+            }
+        }
+        if (settings.Tags.Nfo != NfoMode.Create || File.Exists(movie) || now.Count == 0)
+            return;
+        var year = Regex.Match(title, @"^(?<t>.+?)\s*\((?<y>(19|20)\d\d)\)");
+        FolderFile.Replace(movie, NfoFile.Create(year.Success ? year.Groups["t"].Value : title,
+            year.Success ? int.Parse(year.Groups["y"].Value, System.Globalization.CultureInfo.InvariantCulture) : null, now), hidden: false);
+    }
+}

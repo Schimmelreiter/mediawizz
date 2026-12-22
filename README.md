@@ -9,8 +9,8 @@ Planned, in this order:
 1. **Base** (done): service, tray icon, command line, database, change journal, load protection, settings window
 2. **Measure** (done): technical data per file, one hidden `.movie.yaml` per folder
 3. **Check** (done): playability (full decode), CRC32 in an NTFS stream, `.sfv` and database, bit-rot alarm, Explorer right-click
-4. **Home Assistant** (this version): status over MQTT or webhook, commands
-5. **Tags**: controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
+4. **Home Assistant** (done): status over MQTT or webhook, commands
+5. **Tags** (this version: command line; the windows are next): controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
 6. **Explorer column**: tags as a column and in the properties
 7. **Review**: contact sheets and targeted previews
 
@@ -50,7 +50,7 @@ Everything specific to a collection is a setting, not code. The settings window 
 - **Checking**: check videos completely, checksums, where to store them, ffmpeg
 - **Load protection**: processor limit, read limit for other programs, calm period, quiet hours
 - **Home Assistant**: connection over MQTT or webhook
-- **Tags**: the tag vocabulary (arrives with part 5)
+- **Tags**: the tag vocabulary (for now in `mediawizz.yaml` and with `mwz`)
 
 The service owns the settings file `mediawizz.yaml` in the data folder; the window asks the service to save. Editing the file by hand is fine while the service is stopped.
 
@@ -103,6 +103,26 @@ load:
   - 18:00-23:30
 ```
 
+### Tags
+
+Tags come from a vocabulary, so that typing errors do not become tags. Every word has a kind (`genre`, `term`, `performer`, `studio`, `series`, `free`), may have synonyms and, as a sub-term, a parent. Files always carry the proper name; synonyms lead to it. Genre and series can come from the folder names (see folder layout).
+
+```yaml
+tags:
+  vocabulary:
+  - name: Drama
+    kind: genre
+    synonyms: [Tear-jerkers]
+  - name: Courtroom
+    kind: term
+    parent: Drama
+  stream: true      # NTFS stream xdg.tags of the file
+  descript: true    # descript.ion, shown by Take Command and file managers
+  nfo: update       # off, update (existing files only), create
+```
+
+The media files themselves are never changed, and their dates stay. Tags also stand in the results file of the folder and come back from there. For Kodi and Plex they go to the `.nfo` of a movie, genres as `<genre>`, all others with their parents as `<tag>`; entries from elsewhere stay. With `create`, a movie without an `.nfo` gets a small `movie.nfo` when it is tagged. Mind that Kodi and Plex then no longer look it up online.
+
 ### Home Assistant
 
 One of two ways, on the page **Home Assistant**:
@@ -144,6 +164,12 @@ mwz resume      resume
 mwz check PATH  check a file or folder now
 mwz problems    list files with problems
 mwz accept PATH take the present content of a file as good
+mwz tags [PATH]         tags of a file or folder; without PATH the vocabulary
+mwz tag PATH TAG…       add tags (--new: also words the vocabulary lacks)
+mwz untag PATH TAG…     remove tags
+mwz retag OLD NEW       rename a tag everywhere, or join it with another
+mwz find TAG            files with a tag
+mwz import-tags PATH    take over tags from VideoTags, descript.ion or KDE
 mwz settings    path of the settings file in use
 mwz version
 ```

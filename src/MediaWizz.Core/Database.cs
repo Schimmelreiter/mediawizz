@@ -29,7 +29,7 @@ public sealed record FileRecord(
 /// </summary>
 public sealed partial class Database : IDisposable
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
 
@@ -127,6 +127,20 @@ public sealed partial class Database : IDisposable
                 CREATE INDEX files_check ON files(volume_id, priority DESC, path) WHERE state IN ('measured', 'verify');
                 CREATE INDEX files_problem ON files(path) WHERE play_state IN ('damaged', 'unplayable') OR crc_state IN ('mismatch', 'corrupt');
                 PRAGMA user_version = 3;
+                COMMIT;
+                """);
+        }
+        if (version < 4)
+        {
+            Execute("""
+                BEGIN;
+                CREATE TABLE tags(
+                    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,
+                    tag TEXT NOT NULL COLLATE NOCASE,
+                    PRIMARY KEY(file_id, tag)) WITHOUT ROWID;
+                CREATE INDEX tags_tag ON tags(tag);
+                PRAGMA user_version = 4;
                 COMMIT;
                 """);
         }
@@ -392,12 +406,13 @@ public sealed partial class Database : IDisposable
         {
             var (from, to) = Range(folder);
             using var cmd = Command("""
-                SELECT path, size, mtime, report, crc32, verified, crc_state FROM files
+                SELECT path, size, mtime, report, crc32, verified, crc_state, id FROM files
                 WHERE path > $f AND path < $u AND instr(substr(path, length($f) + 1), '\') = 0
                     AND report IS NOT NULL AND state <> 'deleted'
                 """, ("$f", from), ("$u", to));
             using var r = cmd.ExecuteReader();
             var list = new List<FileReport>();
+            var ids = new List<long>();
             while (r.Read())
             {
                 if (JsonSerializer.Deserialize<FileReport>(r.GetString(3), Pipe.Json) is not { } report)
@@ -409,8 +424,13 @@ public sealed partial class Database : IDisposable
                 report.Crc32 = r.IsDBNull(4) ? null : r.GetString(4);
                 report.Verified = r.IsDBNull(5) || report.Crc32 is null ? null : r.GetString(5);
                 report.CrcProblem = !r.IsDBNull(6) && r.GetString(6) is "mismatch" or "corrupt" ? r.GetString(6) : null;
+                report.Tags = [];
+                ids.Add(r.GetInt64(7));
                 list.Add(report);
             }
+            r.Close();
+            for (var i = 0; i < list.Count; i++)
+                list[i].Tags = TagsLocked(ids[i]);
             return list;
         }
     }

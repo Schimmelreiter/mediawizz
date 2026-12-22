@@ -44,6 +44,7 @@ public static class FolderFile
         foreach (var file in document.Files ?? [])
         {
             file.Audio ??= [];
+            file.Tags ??= [];
             result[file.Name] = file;
         }
         return result;
@@ -70,6 +71,8 @@ public static class FolderFile
             o.Append("- name: ").Append(Quote(f.Name)).Append('\n');
             Line(o, 2, "size", f.Size);
             Line(o, 2, "modified", f.Modified);
+            if (f.Tags.Count > 0)
+                o.Append("  tags: [").AppendJoin(", ", f.Tags.Select(Quote)).Append("]\n");
             Line(o, 2, "crc32", f.Crc32);
             Line(o, 2, "verified", f.Verified);
             Line(o, 2, "crc_problem", f.CrcProblem);

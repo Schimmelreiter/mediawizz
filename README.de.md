@@ -9,8 +9,8 @@ Geplant, in dieser Reihenfolge:
 1. **Grundgerüst** (fertig): Dienst, Tray-Symbol, Kommandozeile, Datenbank, Änderungsjournal, Lastschutz, Einstellungsfenster
 2. **Vermessen** (fertig): technische Daten je Datei, eine versteckte `.movie.yaml` pro Ordner
 3. **Prüfen** (fertig): Abspielbarkeit (vollständiges Dekodieren), CRC32 im NTFS-Stream, in `.sfv` und Datenbank, Alarm bei schleichenden Bitfehlern, Explorer-Rechtsklick
-4. **Home Assistant** (diese Version): Status per MQTT oder Webhook, Befehle
-5. **Tags**: fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
+4. **Home Assistant** (fertig): Status per MQTT oder Webhook, Befehle
+5. **Tags** (diese Version: Kommandozeile; die Fenster folgen): fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
 6. **Explorer-Spalte**: Tags als Spalte und in den Eigenschaften
 7. **Sichten**: Kontaktbögen und gezielte Vorschauen
 
@@ -50,7 +50,7 @@ Alles, was eine bestimmte Sammlung betrifft, ist Einstellung und nicht Programmc
 - **Prüfen**: Videos vollständig prüfen, Prüfsummen und ihre Ablage, ffmpeg
 - **Lastschutz**: Prozessorgrenze, Lesegrenze für andere Programme, ruhige Phase, Ruhezeiten
 - **Home Assistant**: Verbindung über MQTT oder Webhook
-- **Tags**: der Tag-Wortschatz (kommt mit Teil 5)
+- **Tags**: der Tag-Wortschatz (vorerst in `mediawizz.yaml` und mit `mwz`)
 
 Die Einstellungsdatei `mediawizz.yaml` im Datenordner gehört dem Dienst; das Fenster bittet den Dienst ums Speichern. Von Hand bearbeiten geht, solange der Dienst gestoppt ist.
 
@@ -103,6 +103,26 @@ load:
   - 18:00-23:30
 ```
 
+### Tags
+
+Tags kommen aus einem Wortschatz, damit aus Tippfehlern keine Tags werden. Jedes Wort hat eine Art (`genre`, `term` für Unterbegriff, `performer`, `studio`, `series`, `free`), kann Synonyme haben und als Unterbegriff ein übergeordnetes Tag. An den Dateien steht immer der richtige Name, Synonyme führen dorthin. Genre und Serie können aus den Ordnernamen kommen (siehe Ordnerstruktur).
+
+```yaml
+tags:
+  vocabulary:
+  - name: Drama
+    kind: genre
+    synonyms: [Schnulzen]
+  - name: Gerichtsfilm
+    kind: term
+    parent: Drama
+  stream: true      # NTFS-Stream xdg.tags der Datei
+  descript: true    # descript.ion, sichtbar in Take Command und Dateimanagern
+  nfo: update       # off, update (nur vorhandene Dateien), create
+```
+
+Die Mediendateien selbst werden nie verändert, ihre Zeitstempel bleiben. Die Tags stehen auch in der Ergebnisdatei des Ordners und kommen von dort zurück. Für Kodi und Plex landen sie in der `.nfo` eines Films, Genres als `<genre>`, alle anderen samt übergeordneten als `<tag>`; fremde Einträge bleiben stehen. Mit `create` bekommt ein Film ohne `.nfo` beim Taggen eine kleine `movie.nfo`. Kodi und Plex suchen ihn dann allerdings nicht mehr online.
+
 ### Home Assistant
 
 Einer von zwei Wegen, auf der Seite **Home Assistant**:
@@ -144,6 +164,12 @@ mwz resume      fortsetzen
 mwz check PFAD  Datei oder Ordner sofort prüfen
 mwz problems    Dateien mit Problemen auflisten
 mwz accept PFAD jetzigen Inhalt einer Datei als richtig übernehmen
+mwz tags [PFAD]         Tags einer Datei oder eines Ordners; ohne PFAD der Wortschatz
+mwz tag PFAD TAG…       Tags hinzufügen (--new: auch Wörter, die im Wortschatz fehlen)
+mwz untag PFAD TAG…     Tags entfernen
+mwz retag ALT NEU       ein Tag überall umbenennen oder mit einem anderen vereinen
+mwz find TAG            Dateien mit einem Tag
+mwz import-tags PFAD    Tags aus VideoTags, descript.ion oder KDE übernehmen
 mwz settings    Pfad der verwendeten Einstellungsdatei
 mwz version
 ```

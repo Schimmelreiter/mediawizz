@@ -87,6 +87,7 @@ public sealed partial class Engine
             await pipe;
             await home;
             StopMeasuring();
+            _tagWork.Wait(TimeSpan.FromSeconds(20));
             lock (_gate)
                 db.AddEvent("service", null, "stopped");
             _db = null;
@@ -512,6 +513,18 @@ public sealed partial class Engine
                 return Task.FromResult(Accept(request.Path));
             case "problems":
                 return Task.FromResult(new PipeResponse(true, Problems: _db?.Problems(5000) ?? []));
+            case "tags.show":
+                return Task.FromResult(ShowTags(request.Path));
+            case "tags.find":
+                return Task.FromResult(FindTag(request.Path));
+            case "tags.list":
+                return Task.FromResult(ListTags());
+            case "tags.change":
+                return Task.FromResult(ChangeTags(request));
+            case "tags.rename":
+                return Task.FromResult(RenameTag(request.Remove?.FirstOrDefault(), request.Add?.FirstOrDefault()));
+            case "tags.import":
+                return Task.FromResult(ImportTags(request.Path));
             case "settings.get":
                 lock (_gate)
                     return Task.FromResult(new PipeResponse(true, Settings: _settings.WithoutSecrets()));

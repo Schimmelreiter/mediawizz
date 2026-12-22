@@ -29,6 +29,11 @@ internal static class Program
                 "check" => await Send("check", args.ElementAtOrDefault(1), r => Text.Get("check.requested", r.Count)),
                 "accept" => await Send("accept", args.ElementAtOrDefault(1), _ => Text.Get("check.accepted")),
                 "problems" => await Problems(),
+                "tags" => await ShowTags(args.ElementAtOrDefault(1)),
+                "tag" or "untag" => await ChangeTags(command, args),
+                "retag" => await Tags(new PipeRequest("tags.rename", Remove: args.Skip(1).Take(1).ToList(), Add: args.Skip(2).Take(1).ToList())),
+                "find" => await List(new PipeRequest("tags.find", Path: args.ElementAtOrDefault(1) ?? "")),
+                "import-tags" => await Tags(new PipeRequest("tags.import", Path: Path.GetFullPath(args.ElementAtOrDefault(1) ?? "."))),
                 "settings" => Print(DataLocation.SettingsFile(DataLocation.Resolve(Option(args, "--data"), WindowsPlatform.RegistryDataDirectory))),
                 "install" => Install(Option(args, "--data")),
                 "uninstall" => Uninstall(),
@@ -107,6 +112,48 @@ internal static class Program
         if (list.Count == 0)
             Console.WriteLine(Text.Get("problems.none"));
         return 0;
+    }
+
+    private static async Task<int> ShowTags(string? path)
+    {
+        if (path is not null)
+            return await List(new PipeRequest("tags.show", Path: Path.GetFullPath(path)));
+        var response = await Pipe.AskAsync(new PipeRequest("tags.list"), TimeSpan.FromSeconds(30));
+        if (response?.TagCounts is not { } list)
+            return Fail(Text.Get("cli.noservice"));
+        foreach (var t in list)
+            Console.WriteLine($"{t.Files,8:N0}  {t.Tag}  ({(t.Kind is { } kind ? Text.Get("kind." + kind) : Text.Get("tags.free"))})");
+        return list.Count > 0 ? 0 : Print(Text.Get("tags.none"));
+    }
+
+    private static async Task<int> ChangeTags(string command, string[] args)
+    {
+        var words = args.Skip(1).Where(a => !string.Equals(a, "--new", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (words.Count < 2)
+            return Fail(Text.Get("cli.usage"));
+        var tags = words.Skip(1).SelectMany(Tag.Split).ToList();
+        return await Tags(new PipeRequest("tags.change", Paths: [Path.GetFullPath(words[0])],
+            Add: command == "tag" ? tags : null, Remove: command == "untag" ? tags : null, New: words.Count < args.Length - 1));
+    }
+
+    private static async Task<int> Tags(PipeRequest request)
+    {
+        var response = await Pipe.AskAsync(request, TimeSpan.FromMinutes(10));
+        if (response is null)
+            return Fail(Text.Get("cli.noservice"));
+        return response.Ok ? Print(Text.Get("tags.changed", response.Count)) : Fail(response.Error ?? "");
+    }
+
+    private static async Task<int> List(PipeRequest request)
+    {
+        var response = await Pipe.AskAsync(request, TimeSpan.FromSeconds(30));
+        if (response is null)
+            return Fail(Text.Get("cli.noservice"));
+        if (!response.Ok)
+            return Fail(response.Error ?? "");
+        foreach (var f in response.Files ?? [])
+            Console.WriteLine($"{f.Path}  [{string.Join("; ", f.Tags)}]{(f.Automatic.Count > 0 ? "  " + Text.Get("tags.automatic", string.Join("; ", f.Automatic)) : "")}");
+        return response.Files is { Count: > 0 } ? 0 : Print(Text.Get("tags.none"));
     }
 
     private const string ShellVerb = "MediaWizz.Check";

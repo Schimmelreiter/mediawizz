@@ -169,6 +169,8 @@ public sealed partial class Engine
 
         if (known.TryGetValue(info.Name, out var report) && report.Measured is not null && report.Fits(file.Size, file.ModifiedTicks))
         {
+            WelcomeTags(db, file, physical, report.Tags);
+            report.Tags = [];
             db.SetReport(file, report); // measured before, e.g. by another installation or before a move
             return;
         }
@@ -198,6 +200,7 @@ public sealed partial class Engine
         report.Modified = FileReport.Stamp(file.ModifiedTicks);
         report.Measured = Database.Now();
         db.SetReport(file, report);
+        WelcomeTags(db, file, physical, known.GetValueOrDefault(info.Name)?.Tags);
     }
 
     private bool WriteFolders(Database db, long volumeId, string guid)

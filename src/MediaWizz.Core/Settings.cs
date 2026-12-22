@@ -126,6 +126,8 @@ public sealed class Settings
 
     public HomeAssistantSettings HomeAssistant { get; set; } = new();
 
+    public TagSettings Tags { get; set; } = new();
+
     private static readonly IDeserializer Reader = new DeserializerBuilder()
         .WithNamingConvention(UnderscoredNamingConvention.Instance)
         .IgnoreUnmatchedProperties()
@@ -192,6 +194,8 @@ public sealed class Settings
         HomeAssistant ??= new HomeAssistantSettings();
 
         var problems = new List<string>(HomeAssistant.Normalise());
+        Tags ??= new TagSettings();
+        problems.AddRange(Tags.Normalise());
         if (FolderFile.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0 || FolderFile is "." or "..")
             problems.Add($"'{FolderFile}' is not a file name");
         else if (IsMediaFile(FolderFile))

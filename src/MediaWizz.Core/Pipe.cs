@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 namespace MediaWizz;
 
 /// <summary>A request from the tray or the command line to the service.</summary>
-public sealed record PipeRequest(string Command, Settings? Settings = null, string? Path = null);
+public sealed record PipeRequest(string Command, Settings? Settings = null, string? Path = null,
+    IReadOnlyList<string>? Paths = null, IReadOnlyList<string>? Add = null, IReadOnlyList<string>? Remove = null, bool New = false);
 
 /// <summary>Something the tray should tell the user once.</summary>
 public sealed record Notice(long Id, string Text, bool IsProblem);
@@ -33,7 +34,8 @@ public sealed record ServiceStatus(
     string? HomeAssistant = null);
 
 public sealed record PipeResponse(bool Ok, string? Error = null, ServiceStatus? Status = null, Settings? Settings = null,
-    int Count = 0, IReadOnlyList<Problem>? Problems = null);
+    int Count = 0, IReadOnlyList<Problem>? Problems = null,
+    IReadOnlyList<TaggedFile>? Files = null, IReadOnlyList<TagCount>? TagCounts = null);
 
 /// <summary>
 /// One JSON line in, one JSON line out, over the named pipe "MediaWizz".
@@ -103,6 +105,7 @@ public static class Pipe
                         var line = await ReadLineAsync(pipe, cts.Token);
                         if (line is null)
                             return;
+                        cts.CancelAfter(Timeout.InfiniteTimeSpan); // some requests, like taking over tags, need their time
                         PipeResponse response;
                         try
                         {
@@ -114,6 +117,7 @@ public static class Pipe
                         {
                             response = new PipeResponse(false, e.Message);
                         }
+                        cts.CancelAfter(TimeSpan.FromSeconds(30));
                         await WriteLineAsync(pipe, JsonSerializer.Serialize(response, Json), cts.Token);
                     }
                     catch (IOException)

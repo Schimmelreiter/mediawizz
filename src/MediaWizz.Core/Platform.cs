@@ -73,6 +73,9 @@ public interface IPlatform
     /// <summary>Writes a named NTFS stream and keeps all dates and attributes of the file.</summary>
     void WriteStream(string physicalPath, string name, string text);
 
+    /// <summary>Removes a named NTFS stream and keeps all dates and attributes of the file.</summary>
+    void DeleteStream(string physicalPath, string name);
+
     /// <summary>Real place of a path that may lead through junctions or a share of this computer.</summary>
     string? RealPathOf(string path);
 

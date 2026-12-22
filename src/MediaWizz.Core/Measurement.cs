@@ -34,6 +34,9 @@ public sealed class FileReport
     /// <summary>"mismatch" (an older checksum differs) or "corrupt" (content changed though size and date did not).</summary>
     public string? CrcProblem { get; set; }
 
+    /// <summary>Tags given by hand. Kept in a table of their own; here only for the folder file.</summary>
+    public List<string> Tags { get; set; } = [];
+
     public static string Stamp(long ticks) =>
         new DateTime(ticks, DateTimeKind.Utc).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
 

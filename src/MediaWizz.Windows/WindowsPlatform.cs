@@ -204,7 +204,11 @@ public sealed class WindowsPlatform : IPlatform
         return System.Text.Encoding.UTF8.GetString(buffer, 0, length).TrimStart('\ufeff');
     }
 
-    public void WriteStream(string physicalPath, string name, string text)
+    public void WriteStream(string physicalPath, string name, string text) => ChangeStream(physicalPath, name, text);
+
+    public void DeleteStream(string physicalPath, string name) => ChangeStream(physicalPath, name, null);
+
+    private static void ChangeStream(string physicalPath, string name, string? text)
     {
         var path = LongPath(physicalPath);
         using var file = CreateFileW(path, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
@@ -222,6 +226,13 @@ public sealed class WindowsPlatform : IPlatform
         }
         try
         {
+            if (text is null)
+            {
+                const int notFound = 2;
+                if (!DeleteFileW(path + ":" + name) && Marshal.GetLastWin32Error() is not notFound and var error)
+                    throw new System.ComponentModel.Win32Exception(error);
+                return;
+            }
             using var handle = CreateFileW(path + ":" + name, GENERIC_WRITE, FILE_SHARE_ALL, IntPtr.Zero, CREATE_ALWAYS, 0, IntPtr.Zero);
             if (handle.IsInvalid)
                 throw new System.ComponentModel.Win32Exception();
