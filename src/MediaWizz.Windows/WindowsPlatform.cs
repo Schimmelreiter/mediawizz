@@ -256,6 +256,17 @@ public sealed class WindowsPlatform : IPlatform
 
     public IDisposable BackgroundMode() => new Background();
 
+    // Bound to the account of the service, so that other users of this computer cannot read it either.
+    public string Protect(string text) =>
+        HomeAssistantSettings.Encrypted + Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(
+            System.Text.Encoding.UTF8.GetBytes(text), null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+
+    public string Unprotect(string text) =>
+        !text.StartsWith(HomeAssistantSettings.Encrypted, StringComparison.Ordinal) ? text
+            : System.Text.Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(
+                Convert.FromBase64String(text[HomeAssistantSettings.Encrypted.Length..]), null,
+                System.Security.Cryptography.DataProtectionScope.CurrentUser));
+
     private sealed class Background : IDisposable
     {
         private readonly bool _active = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);

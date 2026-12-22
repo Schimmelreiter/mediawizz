@@ -11,7 +11,8 @@ public sealed record PipeRequest(string Command, Settings? Settings = null, stri
 /// <summary>Something the tray should tell the user once.</summary>
 public sealed record Notice(long Id, string Text, bool IsProblem);
 
-public sealed record VolumeStatus(string Name, string Mount, bool MayWork, string Reason, string Text);
+public sealed record VolumeStatus(string Name, string Mount, bool MayWork, string Reason, string Text,
+    string Short = "", string? Id = null);
 
 public sealed record ServiceStatus(
     string Version,
@@ -28,7 +29,8 @@ public sealed record ServiceStatus(
     long BytesToCheck,
     long Problems,
     string? Hint,
-    IReadOnlyList<Notice> Notices);
+    IReadOnlyList<Notice> Notices,
+    string? HomeAssistant = null);
 
 public sealed record PipeResponse(bool Ok, string? Error = null, ServiceStatus? Status = null, Settings? Settings = null,
     int Count = 0, IReadOnlyList<Problem>? Problems = null);

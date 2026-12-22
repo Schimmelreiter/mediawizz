@@ -8,8 +8,8 @@ Planned, in this order:
 
 1. **Base** (done): service, tray icon, command line, database, change journal, load protection, settings window
 2. **Measure** (done): technical data per file, one hidden `.movie.yaml` per folder
-3. **Check** (this version): playability (full decode), CRC32 in an NTFS stream, `.sfv` and database, bit-rot alarm, Explorer right-click
-4. **Home Assistant**: status over MQTT or webhook, commands
+3. **Check** (done): playability (full decode), CRC32 in an NTFS stream, `.sfv` and database, bit-rot alarm, Explorer right-click
+4. **Home Assistant** (this version): status over MQTT or webhook, commands
 5. **Tags**: controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
 6. **Explorer column**: tags as a column and in the properties
 7. **Review**: contact sheets and targeted previews
@@ -49,6 +49,7 @@ Everything specific to a collection is a setting, not code. The settings window 
 - **Folder layout**: how the folders below a watched folder are organised
 - **Checking**: check videos completely, checksums, where to store them, ffmpeg
 - **Load protection**: processor limit, read limit for other programs, calm period, quiet hours
+- **Home Assistant**: connection over MQTT or webhook
 - **Tags**: the tag vocabulary (arrives with part 5)
 
 The service owns the settings file `mediawizz.yaml` in the data folder; the window asks the service to save. Editing the file by hand is fine while the service is stopped.
@@ -101,6 +102,38 @@ load:
   quiet_hours:
   - 18:00-23:30
 ```
+
+### Home Assistant
+
+One of two ways, on the page **Home Assistant**:
+
+- **MQTT** (broker needed, e.g. the Mosquitto add-on; Home Assistant 2024.12 or newer). MediaWizz announces itself as a device with sensors for its state, the files, what is left to measure and to check, the problems and every volume, a switch to pause it, and an event entity for check results.
+- **Webhook**: posts the same numbers and events as JSON (`event_type` is `state`, `problem` or `finished`) to a webhook trigger. No commands.
+
+The password is encrypted for the service account, is never handed out again, and has to be entered anew when broker, port, encryption or user change. File names appear only in problem events, not in the state of a sensor.
+
+```yaml
+home_assistant:
+  connection: mqtt          # none, mqtt, webhook
+  broker: homeassistant.local
+  port: 1883
+  user: mediawizz
+  topic: mediawizz
+  commands: true
+```
+
+Topics, with the computer's name in lower case as `<pc>`:
+
+| Topic | Content |
+|---|---|
+| `mediawizz/<pc>/state` | all numbers (retained) |
+| `mediawizz/<pc>/available` | `online` or `offline` (retained) |
+| `mediawizz/<pc>/event` | `problem` with path, kind and detail; `finished` after a check asked for by hand |
+| `mediawizz/<pc>/folder` | a folder whose results file has just been written, relative to its watched folder |
+| `mediawizz/<pc>/command` | `pause`, `resume` or `{"command": "check", "path": "Drama/Some movie", "id": "1"}` |
+| `mediawizz/<pc>/result` | answer to a command, with its `id` |
+
+A path is relative to a watched folder or complete, and only paths inside the collection are accepted. Nothing else can be done over MQTT; `commands: false` turns even that off.
 
 ## Command line
 

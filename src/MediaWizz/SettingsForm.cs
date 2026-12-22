@@ -40,6 +40,17 @@ internal sealed class SettingsForm : Form
     private readonly NumericUpDown _reads = Number(0, 1000, 1);
     private readonly NumericUpDown _resume = Number(0, 86400);
     private readonly TextBox _quiet = Lines();
+    private readonly ComboBox _haConnection = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
+    private readonly TextBox _haBroker = new() { Width = 340 };
+    private readonly NumericUpDown _haPort = Number(1, 65535);
+    private readonly CheckBox _haTls = Box("ha.tls");
+    private readonly TextBox _haUser = new() { Width = 340 };
+    private readonly TextBox _haPassword = new() { Width = 340, UseSystemPasswordChar = true };
+    private readonly TextBox _haTopic = new() { Width = 340 };
+    private readonly TextBox _haPrefix = new() { Width = 340 };
+    private readonly CheckBox _haCommands = Box("ha.commands");
+    private readonly TextBox _haUrl = new() { Dock = DockStyle.Fill };
+    private readonly Label _haResult = new() { AutoSize = true, Anchor = AnchorStyles.Left, MaximumSize = new Size(600, 0) };
     private readonly Label _message = new() { AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Color.Firebrick };
 
     public SettingsForm()
@@ -56,6 +67,7 @@ internal sealed class SettingsForm : Form
         tabs.TabPages.Add(Page("layout.tab", Layouts()));
         tabs.TabPages.Add(Page("settings.check", CheckPage()));
         tabs.TabPages.Add(Page("settings.load", LoadPage()));
+        tabs.TabPages.Add(Page("ha.tab", HomeAssistantPage()));
         tabs.TabPages.Add(Page("settings.tags", Tags()));
 
         var save = new Button { Text = MediaWizz.Text.Get("settings.save"), AutoSize = true };
@@ -206,6 +218,68 @@ internal sealed class SettingsForm : Form
         return grid;
     }
 
+    private Control HomeAssistantPage()
+    {
+        _haConnection.Items.AddRange([MediaWizz.Text.Get("ha.none"), MediaWizz.Text.Get("ha.mqtt"), MediaWizz.Text.Get("ha.webhook")]);
+        var grid = Grid(2);
+        AddRow(grid, "ha.connection", _haConnection);
+        AddRow(grid, "ha.broker", _haBroker);
+        AddRow(grid, "ha.port", _haPort);
+        grid.Controls.Add(new Label());
+        grid.Controls.Add(_haTls);
+        AddRow(grid, "ha.user", _haUser);
+        AddRow(grid, "ha.password", _haPassword);
+        AddRow(grid, "ha.topic", _haTopic);
+        AddRow(grid, "ha.prefix", _haPrefix);
+        grid.Controls.Add(new Label());
+        grid.Controls.Add(_haCommands);
+        AddRow(grid, "ha.url", _haUrl);
+        var test = new Button { Text = MediaWizz.Text.Get("ha.test"), AutoSize = true };
+        test.Click += async (_, _) => await TestHomeAsync(test);
+        grid.Controls.Add(test);
+        grid.Controls.Add(_haResult);
+        _haConnection.SelectedIndexChanged += (_, _) => ShowHomeFields();
+        // The stored password never comes here. A click into the field starts a new one.
+        _haPassword.Enter += (_, _) => _haPassword.SelectAll();
+        foreach (var box in new[] { _haBroker, _haUser })
+            box.TextChanged += (_, _) => AskPasswordAgain();
+        _haPort.ValueChanged += (_, _) => AskPasswordAgain();
+        _haTls.CheckedChanged += (_, _) => AskPasswordAgain();
+        return grid;
+    }
+
+    private void ShowHomeFields()
+    {
+        var mqtt = _haConnection.SelectedIndex == 1;
+        foreach (var control in new Control[] { _haBroker, _haPort, _haTls, _haUser, _haPassword, _haTopic, _haPrefix, _haCommands })
+            control.Enabled = mqtt;
+        _haUrl.Enabled = _haConnection.SelectedIndex == 2;
+        _haResult.Text = "";
+    }
+
+    /// <summary>The service gives a stored password only to the broker and user it was entered for.</summary>
+    private void AskPasswordAgain()
+    {
+        if (_filling || _haPassword.Text != HomeAssistantSettings.Hidden)
+            return;
+        _haPassword.Text = "";
+        _haResult.Text = MediaWizz.Text.Get("ha.password.again");
+    }
+
+    private async Task TestHomeAsync(Button button)
+    {
+        if (_haConnection.SelectedIndex <= 0)
+            return;
+        button.Enabled = false;
+        _haResult.ForeColor = SystemColors.ControlText;
+        _haResult.Text = MediaWizz.Text.Get("ha.testing");
+        var response = await Pipe.AskAsync(new PipeRequest("homeassistant.test", Collect()), TimeSpan.FromSeconds(25));
+        _haResult.ForeColor = response is { Ok: true } ? Color.DarkGreen : Color.Firebrick;
+        _haResult.Text = response is null ? MediaWizz.Text.Get("ha.timeout")
+            : response.Ok ? MediaWizz.Text.Get("ha.works") : response.Error ?? "";
+        button.Enabled = true;
+    }
+
     private static Control Tags()
     {
         var grid = Grid(1);
@@ -230,8 +304,11 @@ internal sealed class SettingsForm : Form
         Fill();
     }
 
+    private bool _filling;
+
     private void Fill()
     {
+        _filling = true;
         _language.SelectedIndex = _settings.Language switch { "de" => 1, "en" => 2, _ => 0 };
         _dataDir.Text = _dataDirectory;
         _roots.Items.Clear();
@@ -256,6 +333,19 @@ internal sealed class SettingsForm : Form
         _reads.Value = (decimal)Math.Clamp(_settings.Load.ForeignReadLimitMbPerSecond, 0, 1000);
         _resume.Value = Math.Clamp(_settings.Load.ResumeAfterSeconds, 0, 86400);
         _quiet.Lines = _settings.Load.QuietHours.ToArray();
+        var home = _settings.HomeAssistant;
+        _haConnection.SelectedIndex = (int)home.Connection;
+        _haBroker.Text = home.Broker;
+        _haPort.Value = Math.Clamp(home.Port, 1, 65535);
+        _haTls.Checked = home.Tls;
+        _haUser.Text = home.User;
+        _haPassword.Text = home.Password;
+        _haTopic.Text = home.Topic;
+        _haPrefix.Text = home.DiscoveryPrefix;
+        _haCommands.Checked = home.Commands;
+        _haUrl.Text = home.WebhookUrl;
+        ShowHomeFields();
+        _filling = false;
     }
 
     private Settings Collect()
@@ -281,6 +371,19 @@ internal sealed class SettingsForm : Form
         s.Load.ForeignReadLimitMbPerSecond = (double)_reads.Value;
         s.Load.ResumeAfterSeconds = (int)_resume.Value;
         s.Load.QuietHours = _quiet.Lines.ToList();
+        s.HomeAssistant = new HomeAssistantSettings
+        {
+            Connection = (HomeConnection)Math.Max(0, _haConnection.SelectedIndex),
+            Broker = _haBroker.Text,
+            Port = (int)_haPort.Value,
+            Tls = _haTls.Checked,
+            User = _haUser.Text,
+            Password = _haPassword.Text,
+            Topic = _haTopic.Text,
+            DiscoveryPrefix = _haPrefix.Text,
+            Commands = _haCommands.Checked,
+            WebhookUrl = _haUrl.Text,
+        };
         return s;
     }
 

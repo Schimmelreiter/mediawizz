@@ -76,6 +76,12 @@ public interface IPlatform
     /// <summary>Real place of a path that may lead through junctions or a share of this computer.</summary>
     string? RealPathOf(string path);
 
+    /// <summary>Encrypts a secret so that only this service on this computer can read it again; begins with "dpapi:".</summary>
+    string Protect(string text);
+
+    /// <summary>The secret again. Fails for one that was encrypted on another computer.</summary>
+    string Unprotect(string text);
+
     /// <summary>A pipe instance that ordinary users may connect to.</summary>
     NamedPipeServerStream CreatePipe();
 }

@@ -225,7 +225,10 @@ public sealed partial class Engine
                     if (physical is null || !Directory.Exists(physical))
                         continue;
                     if (name.Length > 0)
+                    {
                         FolderFile.Save(Path.Combine(physical, name), db.ReportsIn(folder));
+                        TellFolder(folder);
+                    }
                     if (list)
                         SfvFile.Save(physical, db.ChecksumsIn(folder));
                 }

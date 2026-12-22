@@ -75,6 +75,8 @@ internal static class Program
             Console.WriteLine(hint);
         foreach (var v in s.Volumes)
             Console.WriteLine("  " + Text.Get("status.volume", $"{v.Name} ({v.Mount})", v.Text));
+        if (s.HomeAssistant is { } home)
+            Console.WriteLine($"Home Assistant: {home}");
         Console.WriteLine($"{Text.Get("settings.datadir")}: {s.DataDirectory}");
         if (s.RecentEvents.Count > 0)
         {

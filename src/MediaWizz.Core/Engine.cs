@@ -39,6 +39,7 @@ public sealed partial class Engine
     private DateTime _lastRoots = DateTime.MinValue;
     private bool _rootsChanged = true;
     private Database? _db;
+    private readonly HomeAssistantLink _home;
 
     public Engine(IPlatform platform, string dataDirectory, Log log)
     {
@@ -46,6 +47,7 @@ public sealed partial class Engine
         _dataDirectory = dataDirectory;
         _log = log;
         _governor = new LoadGovernor(_settings.Load, []);
+        _home = new HomeAssistantLink(Status, Execute, text => _platform.Unprotect(text), log);
     }
 
     public static string Version =>
@@ -64,6 +66,7 @@ public sealed partial class Engine
         db.AddEvent("service", null, $"started {Version}");
 
         var pipe = Pipe.ServeAsync(_platform.CreatePipe, HandleAsync, e => _log.Error("pipe", e), stop);
+        var home = Task.Run(() => _home.RunAsync(stop), CancellationToken.None);
         try
         {
             while (!stop.IsCancellationRequested)
@@ -82,6 +85,7 @@ public sealed partial class Engine
         finally
         {
             await pipe;
+            await home;
             StopMeasuring();
             lock (_gate)
                 db.AddEvent("service", null, "stopped");
@@ -98,7 +102,11 @@ public sealed partial class Engine
             var problems = settings.Normalise();
             if (problems.Count > 0)
                 _log.Warn(Text.Get("error.settings", SettingsFile, string.Join("; ", problems)));
-            if (!File.Exists(SettingsFile))
+            var home = settings.HomeAssistant;
+            var plain = home.Password.Length > 0 && !home.Password.StartsWith(HomeAssistantSettings.Encrypted, StringComparison.Ordinal);
+            if (plain)
+                home.Password = _platform.Protect(home.Password);
+            if (plain || !File.Exists(SettingsFile))
                 settings.SaveTo(SettingsFile);
             return settings;
         }
@@ -119,6 +127,7 @@ public sealed partial class Engine
             _governor.QuietHours = settings.QuietRanges();
             _rootsChanged = true;
         }
+        _home.Configure(settings.HomeAssistant);
     }
 
     /// <summary>One round of the work loop. Public for the tests.</summary>
@@ -495,10 +504,7 @@ public sealed partial class Engine
                 return Task.FromResult(new PipeResponse(true, Status: Status()));
             case "pause":
             case "resume":
-                lock (_gate)
-                    _governor.UserPaused = request.Command == "pause";
-                _db?.AddEvent(request.Command, null, null);
-                _log.Info(request.Command == "pause" ? "paused by hand" : "resumed by hand");
+                SetPaused(request.Command == "pause");
                 return Task.FromResult(new PipeResponse(true, Status: Status()));
             case "check":
                 return Task.FromResult(RequestCheck(request.Path));
@@ -508,19 +514,97 @@ public sealed partial class Engine
                 return Task.FromResult(new PipeResponse(true, Problems: _db?.Problems(5000) ?? []));
             case "settings.get":
                 lock (_gate)
-                    return Task.FromResult(new PipeResponse(true, Settings: _settings));
+                    return Task.FromResult(new PipeResponse(true, Settings: _settings.WithoutSecrets()));
             case "settings.save":
                 if (request.Settings is not { } settings)
                     return Task.FromResult(new PipeResponse(false, "no settings"));
                 var problems = settings.Normalise();
                 if (problems.Count > 0)
                     return Task.FromResult(new PipeResponse(false, string.Join("; ", problems)));
+                KeepPassword(settings.HomeAssistant);
                 settings.SaveTo(SettingsFile);
                 ApplySettings(settings);
                 _log.Info("settings saved");
-                return Task.FromResult(new PipeResponse(true, Settings: settings));
+                return Task.FromResult(new PipeResponse(true, Settings: settings.WithoutSecrets()));
+            case "homeassistant.test":
+                return TestHomeAsync(request.Settings);
             default:
                 return Task.FromResult(new PipeResponse(false, $"unknown command '{request.Command}'"));
+        }
+    }
+
+    private void SetPaused(bool paused)
+    {
+        lock (_gate)
+            _governor.UserPaused = paused;
+        _db?.AddEvent(paused ? "pause" : "resume", null, null);
+        _log.Info(paused ? "paused by hand" : "resumed by hand");
+        _home.Refresh();
+    }
+
+    /// <summary>
+    /// Puts the stored password in place of its placeholder and encrypts a new
+    /// one. When broker or user have changed, the password has to be entered
+    /// again; otherwise anyone could have it sent to a machine of theirs.
+    /// </summary>
+    internal void KeepPassword(HomeAssistantSettings settings)
+    {
+        HomeAssistantSettings old;
+        lock (_gate)
+            old = _settings.HomeAssistant;
+        if (settings.Password == HomeAssistantSettings.Hidden)
+            settings.Password = settings.SamePlace(old) ? old.Password : "";
+        else if (settings.Password.Length > 0)
+            settings.Password = _platform.Protect(settings.Password);
+    }
+
+    private async Task<PipeResponse> TestHomeAsync(Settings? settings)
+    {
+        if (settings is null)
+            return new PipeResponse(false, "no settings");
+        var problems = settings.HomeAssistant.Normalise().ToList();
+        if (problems.Count > 0)
+            return new PipeResponse(false, string.Join("; ", problems));
+        KeepPassword(settings.HomeAssistant);
+        var error = await _home.TestAsync(settings.HomeAssistant, CancellationToken.None);
+        return new PipeResponse(error is null, error);
+    }
+
+    /// <summary>
+    /// Carries out a command from Home Assistant. Only these three, and paths
+    /// only inside the collection: relative to a watched folder or complete.
+    /// Nothing is opened, so a path cannot lead the service to another machine.
+    /// </summary>
+    internal PipeResponse Execute(RemoteCommand command)
+    {
+        switch (command.Command)
+        {
+            case "pause":
+            case "resume":
+                SetPaused(command.Command == "pause");
+                return new PipeResponse(true);
+            case "check":
+                var given = command.Path?.Trim() ?? "";
+                var path = given.Replace('/', '\\').TrimEnd('\\');
+                if (path.Length == 0 || path.Split('\\').Contains("..") || _db is not { } db)
+                    return new PipeResponse(false, Text.Get("check.outside", given));
+                List<string> places;
+                lock (_gate)
+                {
+                    var roots = _settings.Roots;
+                    var full = path.Contains(':') || path.StartsWith('\\');
+                    places = (full ? roots.Where(r => LibraryPaths.IsUnder(path, r)).Select(_ => path) : roots.Select(r => $@"{r}\{path}"))
+                        .Where(p => !_paths.IsExcludedFolder(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                }
+                if (places.Count == 0)
+                    return new PipeResponse(false, Text.Get("check.outside", given));
+                var count = places.Sum(db.RequestCheck);
+                if (count == 0)
+                    return new PipeResponse(false, Text.Get("check.nothing", given));
+                _log.Info($"check requested over MQTT: {given} ({count})");
+                return new PipeResponse(true, Count: count);
+            default:
+                return new PipeResponse(false, $"unknown command '{command.Command}'");
         }
     }
 
@@ -532,6 +616,12 @@ public sealed partial class Engine
         CheckSettings check;
         lock (_gate)
             check = _settings.Check;
+        HomeAssistantSettings home;
+        lock (_gate)
+            home = _settings.HomeAssistant;
+        var link = home.Connection == HomeConnection.None ? null
+            : _home.Connected ? Text.Get("ha.connected")
+            : _home.Error ?? Text.Get("ha.connecting");
         var files = db?.CountFiles() ?? 0;
         var waiting = db?.CountWaiting() ?? 0;
         var (toCheck, bytes) = db?.CountToCheck(check, ffmpeg is not null) ?? (0, 0);
@@ -542,12 +632,14 @@ public sealed partial class Engine
             var volumes = _volumes.Select(v =>
             {
                 var d = _decisions.FirstOrDefault(x => x.Volume == v.Guid) ?? new VolumeDecision(v.Guid, PauseReason.Offline, 0);
-                var text = !d.MayWork && d.Reason != PauseReason.Listening ? LoadGovernor.Describe(d)
+                var held = !d.MayWork && d.Reason != PauseReason.Listening;
+                var text = held ? LoadGovernor.Describe(d)
                     : Text.Get(_walking.Contains(v.Guid) ? "state.walking"
                         : _measuring.TryGetValue(v.Guid, out var work) ? work.Checking ? "state.checking" : "state.measuring" : "state.ready");
+                var brief = held ? Text.Get("held." + d.Reason) : text;
                 if (d.Reason is PauseReason.None or PauseReason.Listening && _measuring.GetValueOrDefault(v.Guid)?.Current is { } current)
                     text += $" ({current})";
-                return new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text);
+                return new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text, brief, v.Guid);
             }).ToList();
             var state = _governor.UserPaused ? "paused"
                 : _walking.Count > 0 || _measuring.Count > 0 ? "running"
@@ -567,7 +659,8 @@ public sealed partial class Engine
                 bytes,
                 problems,
                 check.Playback && ffmpeg is null ? Text.Get("hint.ffmpeg") : null,
-                _notices.ToList());
+                _notices.ToList(),
+                link);
         }
     }
 

@@ -8,8 +8,8 @@ Geplant, in dieser Reihenfolge:
 
 1. **Grundgerüst** (fertig): Dienst, Tray-Symbol, Kommandozeile, Datenbank, Änderungsjournal, Lastschutz, Einstellungsfenster
 2. **Vermessen** (fertig): technische Daten je Datei, eine versteckte `.movie.yaml` pro Ordner
-3. **Prüfen** (diese Version): Abspielbarkeit (vollständiges Dekodieren), CRC32 im NTFS-Stream, in `.sfv` und Datenbank, Alarm bei schleichenden Bitfehlern, Explorer-Rechtsklick
-4. **Home Assistant**: Status per MQTT oder Webhook, Befehle
+3. **Prüfen** (fertig): Abspielbarkeit (vollständiges Dekodieren), CRC32 im NTFS-Stream, in `.sfv` und Datenbank, Alarm bei schleichenden Bitfehlern, Explorer-Rechtsklick
+4. **Home Assistant** (diese Version): Status per MQTT oder Webhook, Befehle
 5. **Tags**: fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
 6. **Explorer-Spalte**: Tags als Spalte und in den Eigenschaften
 7. **Sichten**: Kontaktbögen und gezielte Vorschauen
@@ -49,6 +49,7 @@ Alles, was eine bestimmte Sammlung betrifft, ist Einstellung und nicht Programmc
 - **Ordnerstruktur**: wie die Ordner unterhalb eines überwachten Ordners aufgebaut sind
 - **Prüfen**: Videos vollständig prüfen, Prüfsummen und ihre Ablage, ffmpeg
 - **Lastschutz**: Prozessorgrenze, Lesegrenze für andere Programme, ruhige Phase, Ruhezeiten
+- **Home Assistant**: Verbindung über MQTT oder Webhook
 - **Tags**: der Tag-Wortschatz (kommt mit Teil 5)
 
 Die Einstellungsdatei `mediawizz.yaml` im Datenordner gehört dem Dienst; das Fenster bittet den Dienst ums Speichern. Von Hand bearbeiten geht, solange der Dienst gestoppt ist.
@@ -101,6 +102,38 @@ load:
   quiet_hours:
   - 18:00-23:30
 ```
+
+### Home Assistant
+
+Einer von zwei Wegen, auf der Seite **Home Assistant**:
+
+- **MQTT** (braucht einen Broker, z. B. das Add-on Mosquitto; Home Assistant ab 2024.12). MediaWizz meldet sich als Gerät an: Sensoren für Zustand, Dateien, noch zu Vermessendes und zu Prüfendes, Probleme und jedes Laufwerk, dazu ein Schalter zum Anhalten und eine Ereignis-Entität für Prüfergebnisse.
+- **Webhook**: schickt dieselben Zahlen und Ereignisse als JSON (`event_type` ist `state`, `problem` oder `finished`) an einen Webhook-Auslöser. Keine Befehle.
+
+Das Passwort wird für das Dienstkonto verschlüsselt, nie wieder herausgegeben und muss neu eingegeben werden, wenn sich Broker, Port, Verschlüsselung oder Benutzer ändern. Dateinamen stehen nur in Problem-Ereignissen, nicht im Zustand eines Sensors.
+
+```yaml
+home_assistant:
+  connection: mqtt          # none, mqtt, webhook
+  broker: homeassistant.local
+  port: 1883
+  user: mediawizz
+  topic: mediawizz
+  commands: true
+```
+
+Topics, mit dem klein geschriebenen Rechnernamen als `<pc>`:
+
+| Topic | Inhalt |
+|---|---|
+| `mediawizz/<pc>/state` | alle Zahlen (retained) |
+| `mediawizz/<pc>/available` | `online` oder `offline` (retained) |
+| `mediawizz/<pc>/event` | `problem` mit Pfad, Art und Einzelheiten; `finished` nach einer von Hand verlangten Prüfung |
+| `mediawizz/<pc>/folder` | ein Ordner, dessen Ergebnisdatei gerade geschrieben wurde, relativ zum überwachten Ordner |
+| `mediawizz/<pc>/command` | `pause`, `resume` oder `{"command": "check", "path": "Drama/Ein Film", "id": "1"}` |
+| `mediawizz/<pc>/result` | Antwort auf einen Befehl, mit dessen `id` |
+
+Ein Pfad ist relativ zu einem überwachten Ordner oder vollständig, und nur Pfade innerhalb der Sammlung werden angenommen. Mehr geht über MQTT nicht; `commands: false` schaltet auch das ab.
 
 ## Kommandozeile
 

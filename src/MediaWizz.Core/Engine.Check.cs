@@ -165,6 +165,12 @@ public sealed partial class Engine
         if (crc is not null)
             problem |= JudgeChecksum(db, file, physical, crc, settings);
         db.Checked(file);
+        if (problem)
+        {
+            var state = db.GetChecksum(file).State;
+            var kind = state is "corrupt" or "mismatch" ? state : played?.Result ?? PlayState.Damaged;
+            _home.Problem(file.Path, kind, played is null ? "" : Text.Describe(new FileReport { Check = played, Duration = report.Duration }));
+        }
         Tell(db, file, task.ByHand, problem);
     }
 
@@ -319,6 +325,7 @@ public sealed partial class Engine
                     AddNotice(_handFiles == 1
                         ? Text.Get(problem ? "notice.bad" : "notice.good", name)
                         : Text.Get("notice.done", _handFiles, _handProblems), _handProblems > 0);
+                    _home.Finished(_handFiles, _handProblems);
                     _handFiles = _handProblems = 0;
                 }
             }
@@ -327,6 +334,15 @@ public sealed partial class Engine
                 AddNotice(Text.Get("notice.corrupt", name), true);
             }
         }
+    }
+
+    private void TellFolder(string folder)
+    {
+        string? root;
+        lock (_gate)
+            root = _settings.Roots.FirstOrDefault(r => LibraryPaths.IsUnder(folder, r));
+        if (root is not null)
+            _home.Folder(root, folder[root.Length..].Trim('\\'));
     }
 
     private void AddNotice(string text, bool problem)

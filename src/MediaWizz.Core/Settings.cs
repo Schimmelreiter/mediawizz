@@ -124,6 +124,8 @@ public sealed class Settings
 
     public LoadSettings Load { get; set; } = new();
 
+    public HomeAssistantSettings HomeAssistant { get; set; } = new();
+
     private static readonly IDeserializer Reader = new DeserializerBuilder()
         .WithNamingConvention(UnderscoredNamingConvention.Instance)
         .IgnoreUnmatchedProperties()
@@ -144,6 +146,18 @@ public sealed class Settings
     public string ToYaml() =>
         "# MediaWizz settings. Edit through the tray (Settings…) or by hand while the service is stopped.\n"
         + Writer.Serialize(this);
+
+    public Settings Copy() =>
+        System.Text.Json.JsonSerializer.Deserialize<Settings>(System.Text.Json.JsonSerializer.Serialize(this, Pipe.Json), Pipe.Json)!;
+
+    /// <summary>A copy for tray and command line, which never get to see the stored password.</summary>
+    public Settings WithoutSecrets()
+    {
+        var copy = Copy();
+        if (copy.HomeAssistant.Password.Length > 0)
+            copy.HomeAssistant.Password = HomeAssistantSettings.Hidden;
+        return copy;
+    }
 
     public static Settings LoadFrom(string file) =>
         File.Exists(file) ? Parse(File.ReadAllText(file)) : new Settings();
@@ -175,7 +189,9 @@ public sealed class Settings
         Check ??= new CheckSettings();
         Check.Ffmpeg = (Check.Ffmpeg ?? "").Trim().Trim('"');
 
-        var problems = new List<string>();
+        HomeAssistant ??= new HomeAssistantSettings();
+
+        var problems = new List<string>(HomeAssistant.Normalise());
         if (FolderFile.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0 || FolderFile is "." or "..")
             problems.Add($"'{FolderFile}' is not a file name");
         else if (IsMediaFile(FolderFile))
