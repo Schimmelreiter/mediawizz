@@ -515,6 +515,12 @@ public sealed partial class Engine
                 return Task.FromResult(new PipeResponse(true, Problems: _db?.Problems(5000) ?? []));
             case "tags.show":
                 return Task.FromResult(ShowTags(request.Path));
+            case "tags.edit":
+                return Task.FromResult(EditTags(request.Paths ?? []));
+            case "tags.suggest":
+                return Task.FromResult(SuggestGenres());
+            case "tags.write":
+                return Task.FromResult(WriteAgain(request.Path));
             case "tags.find":
                 return Task.FromResult(FindTag(request.Path));
             case "tags.list":

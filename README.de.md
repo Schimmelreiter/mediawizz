@@ -10,7 +10,7 @@ Geplant, in dieser Reihenfolge:
 2. **Vermessen** (fertig): technische Daten je Datei, eine versteckte `.movie.yaml` pro Ordner
 3. **Prüfen** (fertig): Abspielbarkeit (vollständiges Dekodieren), CRC32 im NTFS-Stream, in `.sfv` und Datenbank, Alarm bei schleichenden Bitfehlern, Explorer-Rechtsklick
 4. **Home Assistant** (fertig): Status per MQTT oder Webhook, Befehle
-5. **Tags** (diese Version: Kommandozeile; die Fenster folgen): fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
+5. **Tags** (diese Version): fester Wortschatz, Synonyme, `movie.nfo` für Kodi und Plex, Bearbeiten-Fenster
 6. **Explorer-Spalte**: Tags als Spalte und in den Eigenschaften
 7. **Sichten**: Kontaktbögen und gezielte Vorschauen
 
@@ -36,7 +36,7 @@ mwz install
 mwz install --data E:\Data\MediaWizz
 ```
 
-Mit der ersten Form liegen Datenbank, Einstellungen, Protokolle und Sicherungen in `C:\ProgramData\MediaWizz`, mit der zweiten anderswo. `install` richtet den Dienst ein (verzögerter automatischer Start, Neustart nach Absturz) und startet das Tray-Symbol bei jeder Anmeldung. Außerdem schützt `install` den Programmordner: Danach können nur noch Administratoren etwas darin ändern. MediaWizz gehört deshalb in einen eigenen Ordner. `mwz uninstall` entfernt beides und lässt den Datenordner stehen.
+Mit der ersten Form liegen Datenbank, Einstellungen, Protokolle und Sicherungen in `C:\ProgramData\MediaWizz`, mit der zweiten anderswo. `install` richtet den Dienst ein (verzögerter automatischer Start, Neustart nach Absturz) und startet das Tray-Symbol bei jeder Anmeldung. Mit `--protect` können danach nur noch Administratoren etwas im Programmordner ändern. Das empfiehlt sich auf einem Rechner mit mehreren Benutzern: Außerhalb von `C:\Program Files` lässt Windows meist jeden schreiben, und wer das Programm austauschen kann, bekommt Systemrechte. `mwz uninstall` entfernt beides und lässt den Datenordner stehen.
 
 Danach im Tray-Symbol **Einstellungen…** öffnen und die zu überwachenden Ordner eintragen.
 
@@ -50,7 +50,7 @@ Alles, was eine bestimmte Sammlung betrifft, ist Einstellung und nicht Programmc
 - **Prüfen**: Videos vollständig prüfen, Prüfsummen und ihre Ablage, ffmpeg
 - **Lastschutz**: Prozessorgrenze, Lesegrenze für andere Programme, ruhige Phase, Ruhezeiten
 - **Home Assistant**: Verbindung über MQTT oder Webhook
-- **Tags**: der Tag-Wortschatz (vorerst in `mediawizz.yaml` und mit `mwz`)
+- **Tags**: der Tag-Wortschatz, Ablage der Tags, `.nfo`
 
 Die Einstellungsdatei `mediawizz.yaml` im Datenordner gehört dem Dienst; das Fenster bittet den Dienst ums Speichern. Von Hand bearbeiten geht, solange der Dienst gestoppt ist.
 
@@ -118,10 +118,12 @@ tags:
     parent: Drama
   stream: true      # NTFS-Stream xdg.tags der Datei
   descript: true    # descript.ion, sichtbar in Take Command und Dateimanagern
-  nfo: update       # off, update (nur vorhandene Dateien), create
+  nfo: create       # off, update (nur vorhandene Dateien), create
 ```
 
-Die Mediendateien selbst werden nie verändert, ihre Zeitstempel bleiben. Die Tags stehen auch in der Ergebnisdatei des Ordners und kommen von dort zurück. Für Kodi und Plex landen sie in der `.nfo` eines Films, Genres als `<genre>`, alle anderen samt übergeordneten als `<tag>`; fremde Einträge bleiben stehen. Mit `create` bekommt ein Film ohne `.nfo` beim Taggen eine kleine `movie.nfo`. Kodi und Plex suchen ihn dann allerdings nicht mehr online.
+Die Mediendateien selbst werden nie verändert, ihre Zeitstempel bleiben. Die Tags stehen auch in der Ergebnisdatei des Ordners und kommen von dort zurück. Für Kodi und Plex landen sie in der `.nfo` eines Films, Genres als `<genre>`, alle anderen samt übergeordneten als `<tag>`; fremde Einträge bleiben stehen. Ein Film ohne `.nfo` bekommt beim Taggen eine kleine `movie.nfo`. Kodi und Plex suchen ihn dann nicht mehr online; wer das möchte, wählt `update`.
+
+Das Fenster öffnet sich über das Explorer-Menü (**Tags bearbeiten…**), für eine oder viele Dateien und Ordner. Tippen filtert den Wortschatz, Enter hakt den ersten Treffer an; ein neues Wort muss man ausdrücklich aufnehmen. Der Wortschatz selbst steht in den Einstellungen auf der Seite **Tags**.
 
 ### Home Assistant
 
@@ -169,6 +171,7 @@ mwz tag PFAD TAG…       Tags hinzufügen (--new: auch Wörter, die im Wortscha
 mwz untag PFAD TAG…     Tags entfernen
 mwz retag ALT NEU       ein Tag überall umbenennen oder mit einem anderen vereinen
 mwz find TAG            Dateien mit einem Tag
+mwz write-tags PFAD     Tags erneut an alle Stellen schreiben
 mwz import-tags PFAD    Tags aus VideoTags, descript.ion oder KDE übernehmen
 mwz settings    Pfad der verwendeten Einstellungsdatei
 mwz version

@@ -48,6 +48,54 @@ public sealed partial class Engine
             .Select(f => new TaggedFile(f.File.Path, f.Tags, AutomaticTags(MatchOf(f.File.Path, settings, layout, out _), words))).ToList());
     }
 
+    /// <summary>For the window: how many of the selected files have which tag, and the automatic tags of the first.</summary>
+    private PipeResponse EditTags(IReadOnlyList<string> paths)
+    {
+        if (_db is not { } db)
+            return new PipeResponse(false);
+        var (settings, words) = TagRules();
+        var files = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            if (LogicalOf(path) is not { } logical)
+                return new PipeResponse(false, Text.Get("check.outside", path));
+            foreach (var (file, tags) in db.TaggedUnder(logical, untagged: true))
+                files[file.Path] = tags;
+        }
+        if (files.Count == 0)
+            return new PipeResponse(false, Text.Get("check.nothing", paths.FirstOrDefault() ?? ""));
+        var counts = files.Values.SelectMany(t => t).GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new TagCount(g.Key, words.Find(g.Key)?.Kind, g.Count())).ToList();
+        var first = files.Keys.First();
+        return new PipeResponse(true, Count: files.Count, TagCounts: counts,
+            Files: [new TaggedFile(first, files[first], AutomaticTags(MatchOf(first, settings, settings.CreateFolderLayout(), out _), words))]);
+    }
+
+    /// <summary>Genres that the folder layout finds and the vocabulary does not have yet.</summary>
+    private PipeResponse SuggestGenres()
+    {
+        var (settings, words) = TagRules();
+        var layout = settings.CreateFolderLayout();
+        var genres = (_db?.Folders() ?? []).Select(f => MatchOf(f + @"\x", settings, layout, out _))
+            .Where(m => m is { Layout.GenreAsTag: true, Genre.Length: > 0 }).Select(m => Tag.Clean(m!.Genre))
+            .Where(g => words.Find(g) is null).GroupBy(g => g, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new TagCount(g.First(), TagKind.Genre, g.Count())).OrderBy(g => g.Tag, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return new PipeResponse(true, Count: genres.Count, TagCounts: genres);
+    }
+
+    /// <summary>Writes the tags of tagged files to all places again, e.g. after a change of the settings.</summary>
+    private PipeResponse WriteAgain(string? path)
+    {
+        if (_db is not { } db || LogicalOf(path) is not { } logical)
+            return new PipeResponse(false, Text.Get("check.outside", path ?? ""));
+        lock (_tagGate)
+        {
+            var changes = db.TaggedUnder(logical).Select(f => new TagChange(f.File, f.Tags)).ToList();
+            Store(db, changes);
+            return new PipeResponse(true, Count: changes.Count);
+        }
+    }
+
     private PipeResponse FindTag(string? word)
     {
         if (_db is not { } db)

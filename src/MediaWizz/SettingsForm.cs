@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Word = MediaWizz.Tag; // every control has a Tag of its own
 
 namespace MediaWizz.App;
 
@@ -22,6 +23,7 @@ internal sealed class SettingsForm : Form
     {
         Dock = DockStyle.Fill,
         AllowUserToResizeRows = false,
+        ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
         RowHeadersWidth = 24,
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
         SelectionMode = DataGridViewSelectionMode.FullRowSelect,
@@ -51,6 +53,18 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _haCommands = Box("ha.commands");
     private readonly TextBox _haUrl = new() { Dock = DockStyle.Fill };
     private readonly Label _haResult = new() { AutoSize = true, Anchor = AnchorStyles.Left, MaximumSize = new Size(600, 0) };
+    private readonly DataGridView _words = new()
+    {
+        Dock = DockStyle.Fill,
+        Height = 270,
+        ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
+        AllowUserToResizeRows = false,
+        RowHeadersWidth = 24,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+    };
+    private readonly CheckBox _tagStream = Box("tags.stream");
+    private readonly CheckBox _tagDescript = Box("tags.descript");
+    private readonly ComboBox _nfo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
     private readonly Label _message = new() { AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Color.Firebrick };
 
     public SettingsForm()
@@ -280,12 +294,68 @@ internal sealed class SettingsForm : Form
         button.Enabled = true;
     }
 
-    private static Control Tags()
+    private Control Tags()
     {
+        _words.Columns.Add(new DataGridViewTextBoxColumn { Name = "name", HeaderText = MediaWizz.Text.Get("tags.name"), FillWeight = 30 });
+        _words.Columns.Add(new DataGridViewComboBoxColumn
+        {
+            Name = "kind",
+            HeaderText = MediaWizz.Text.Get("tags.kind"),
+            FillWeight = 20,
+            DisplayMember = "Text",
+            ValueMember = "Value",
+            DataSource = Enum.GetValues<TagKind>().Select(k => new { Value = k, Text = MediaWizz.Text.Get("kind." + k) }).ToList(),
+        });
+        _words.Columns.Add(new DataGridViewTextBoxColumn { Name = "parent", HeaderText = MediaWizz.Text.Get("tags.parent"), FillWeight = 22 });
+        _words.Columns.Add(new DataGridViewTextBoxColumn { Name = "synonyms", HeaderText = MediaWizz.Text.Get("tags.synonyms"), FillWeight = 32 });
+        _words.Columns.Add(new DataGridViewTextBoxColumn { Name = "files", HeaderText = MediaWizz.Text.Get("tags.count"), FillWeight = 10, ReadOnly = true, ValueType = typeof(long) });
+        _words.DataError += (_, e) => e.ThrowException = false;
+        _words.DefaultValuesNeeded += (_, e) => e.Row.Cells["kind"].Value = TagKind.Free;
+        _nfo.Items.AddRange([MediaWizz.Text.Get("nfo.off"), MediaWizz.Text.Get("nfo.update"), MediaWizz.Text.Get("nfo.create")]);
+
         var grid = Grid(1);
-        grid.Controls.Add(new Label { Text = MediaWizz.Text.Get("settings.tags.later"), AutoSize = true, MaximumSize = new Size(820, 0) });
+        grid.Controls.Add(new Label { Text = MediaWizz.Text.Get("tags.help"), AutoSize = true, MaximumSize = new Size(820, 0) });
+        grid.Controls.Add(_words);
+        var suggest = new Button { Text = MediaWizz.Text.Get("tags.suggest"), AutoSize = true };
+        suggest.Click += async (_, _) => await SuggestAsync();
+        grid.Controls.Add(suggest);
+        grid.Controls.Add(_tagStream);
+        grid.Controls.Add(_tagDescript);
+        grid.Controls.Add(Caption("tags.nfo"));
+        grid.Controls.Add(_nfo);
         return grid;
     }
+
+    private async Task SuggestAsync()
+    {
+        var response = await Pipe.AskAsync(new PipeRequest("tags.suggest"), TimeSpan.FromSeconds(60));
+        var known = new Vocabulary(CollectWords());
+        foreach (var genre in (response?.TagCounts ?? []).Where(g => known.Find(g.Tag) is null))
+            _words.Rows.Add(genre.Tag, TagKind.Genre, "", "", 0L);
+    }
+
+    private List<TagEntry> CollectWords() =>
+        _words.Rows.Cast<DataGridViewRow>().Where(r => !r.IsNewRow)
+            .Select(r =>
+            {
+                var entry = new TagEntry
+                {
+                    Name = Word.Clean(r.Cells["name"].Value as string),
+                    Kind = r.Cells["kind"].Value is TagKind k ? k : TagKind.Free,
+                    Parent = Word.Clean(r.Cells["parent"].Value as string),
+                    Synonyms = Word.Split(r.Cells["synonyms"].Value as string),
+                };
+                if (r.Tag is string old && !Word.Same(old, entry.Name))
+                    entry.Synonyms.Add(old); // renamed: whoever types the old name still finds it
+                return entry;
+            })
+            .Where(e => e.Name.Length > 0).ToList();
+
+    /// <summary>Rows whose name was changed; the files have to follow.</summary>
+    private IEnumerable<(string Old, string New)> Renamed() =>
+        _words.Rows.Cast<DataGridViewRow>().Where(r => !r.IsNewRow && r.Tag is string)
+            .Select(r => ((string)r.Tag!, Word.Clean(r.Cells["name"].Value as string)))
+            .Where(r => r.Item2.Length > 0 && r.Item1 != r.Item2);
 
     // ---- data -------------------------------------------------------------
 
@@ -300,11 +370,14 @@ internal sealed class SettingsForm : Form
             return;
         }
         _settings = response.Settings;
+        var used = await Pipe.AskAsync(new PipeRequest("tags.list"), TimeSpan.FromSeconds(30));
+        _used = (used?.TagCounts ?? []).ToDictionary(t => t.Tag, t => t.Files, StringComparer.OrdinalIgnoreCase);
         _dataDirectory = status?.Status?.DataDirectory ?? "";
         Fill();
     }
 
     private bool _filling;
+    private Dictionary<string, long> _used = [];
 
     private void Fill()
     {
@@ -345,6 +418,12 @@ internal sealed class SettingsForm : Form
         _haCommands.Checked = home.Commands;
         _haUrl.Text = home.WebhookUrl;
         ShowHomeFields();
+        _words.Rows.Clear();
+        foreach (var e in _settings.Tags.Vocabulary)
+            _words.Rows[_words.Rows.Add(e.Name, e.Kind, e.Parent, string.Join(", ", e.Synonyms), _used.GetValueOrDefault(e.Name))].Tag = e.Name;
+        _tagStream.Checked = _settings.Tags.Stream;
+        _tagDescript.Checked = _settings.Tags.Descript;
+        _nfo.SelectedIndex = (int)_settings.Tags.Nfo;
         _filling = false;
     }
 
@@ -371,6 +450,13 @@ internal sealed class SettingsForm : Form
         s.Load.ForeignReadLimitMbPerSecond = (double)_reads.Value;
         s.Load.ResumeAfterSeconds = (int)_resume.Value;
         s.Load.QuietHours = _quiet.Lines.ToList();
+        s.Tags = new TagSettings
+        {
+            Vocabulary = CollectWords(),
+            Stream = _tagStream.Checked,
+            Descript = _tagDescript.Checked,
+            Nfo = (NfoMode)Math.Max(0, _nfo.SelectedIndex),
+        };
         s.HomeAssistant = new HomeAssistantSettings
         {
             Connection = (HomeConnection)Math.Max(0, _haConnection.SelectedIndex),
@@ -408,6 +494,23 @@ internal sealed class SettingsForm : Form
             _message.Text = MediaWizz.Text.Get("settings.invalid", string.Join("; ", problems));
             return;
         }
+        // Words that came in while this window was open must not get lost.
+        var current = await Pipe.AskAsync(new PipeRequest("settings.get"), TimeSpan.FromSeconds(10));
+        var before = new Vocabulary(_settings.Tags.Vocabulary);
+        var mine = new Vocabulary(settings.Tags.Vocabulary);
+        settings.Tags.Vocabulary.AddRange((current?.Settings?.Tags.Vocabulary ?? [])
+            .Where(e => before.Find(e.Name) is null && mine.Find(e.Name) is null));
+        foreach (var (old, name) in Renamed())
+        {
+            var renamed = await Pipe.AskAsync(new PipeRequest("tags.rename", Remove: [old], Add: [name]), TimeSpan.FromMinutes(5));
+            if (renamed is not { Ok: true })
+            {
+                _message.Text = renamed?.Error ?? MediaWizz.Text.Get("settings.noservice");
+                return;
+            }
+        }
+        foreach (var row in _words.Rows.Cast<DataGridViewRow>().Where(r => r.Tag is string))
+            row.Tag = Word.Clean(row.Cells["name"].Value as string); // a second attempt must not rename again
         var response = await Pipe.AskAsync(new PipeRequest("settings.save", settings), TimeSpan.FromSeconds(10));
         if (response is null)
         {

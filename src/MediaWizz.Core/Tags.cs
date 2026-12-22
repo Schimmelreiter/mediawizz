@@ -43,7 +43,7 @@ public sealed class TagSettings
     public bool Descript { get; set; } = true;
 
     /// <summary>movie.nfo for Kodi and Plex; movies only.</summary>
-    public NfoMode Nfo { get; set; } = NfoMode.Update;
+    public NfoMode Nfo { get; set; } = NfoMode.Create;
 
     internal IEnumerable<string> Normalise()
     {

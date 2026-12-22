@@ -124,7 +124,6 @@ public static class Text
         ["settings.reads"] = "Pause a volume when other programs read more than (MB/s)",
         ["settings.resume"] = "Resume after a calm period of (seconds)",
         ["settings.quiet"] = "Quiet hours, one per line (e.g. 18:00-23:30)",
-        ["settings.tags.later"] = "The tag vocabulary (genres, sub-terms, performers, studios, series, free tags, synonyms) is managed here. It arrives with the tagging part of MediaWizz.",
         ["settings.add"] = "Add…",
         ["settings.remove"] = "Remove",
         ["settings.save"] = "Save",
@@ -149,9 +148,11 @@ public static class Text
               untag PATH TAG…        Remove tags
               retag OLD NEW          Rename a tag everywhere; OLD stays as a synonym
               find TAG               List the files with a tag
+              write-tags PATH        Write the tags to all places again, e.g. missing movie.nfo files
               import-tags PATH       Take over tags from VideoTags, descript.ion or KDE
               settings               Show the settings file in use
-              install [--data DIR]   Register the service and the tray (administrator)
+              install [--data DIR] [--protect]
+                                     Register the service and the tray (administrator)
               uninstall              Remove the service and the tray autostart (administrator)
               version                Show the version
             """,
@@ -233,6 +234,27 @@ public static class Text
         ["kind.Studio"] = "Studio",
         ["kind.Series"] = "Series",
         ["kind.Free"] = "Free tag",
+        ["shell.tags"] = "Edit tags…",
+        ["tags.title"] = "MediaWizz – tags",
+        ["tags.filter"] = "Type to filter, Enter ticks the first match",
+        ["tags.selected"] = "{0:N0} items selected",
+        ["tags.files"] = "{0:N0} files",
+        ["tags.new"] = "new",
+        ["tags.add"] = "Add “{0}” as a new tag",
+        ["tags.chosen"] = "Chosen: {0}",
+        ["tags.name"] = "Tag",
+        ["tags.kind"] = "Kind",
+        ["tags.parent"] = "Belongs to",
+        ["tags.synonyms"] = "Synonyms (commas)",
+        ["tags.count"] = "Files",
+        ["tags.help"] = "Files carry the name of a tag; synonyms lead to it. “Belongs to” names the tag above a sub-term. A new name here is carried over to the files, and the old one stays as a synonym.",
+        ["tags.suggest"] = "Add genres from the folder names",
+        ["tags.stream"] = "Store tags with the file (NTFS stream xdg.tags)",
+        ["tags.descript"] = "Store tags in descript.ion (Take Command, file managers)",
+        ["tags.nfo"] = "Tags for Kodi and Plex (.nfo, movies only)",
+        ["nfo.off"] = "none",
+        ["nfo.update"] = "only where an .nfo exists",
+        ["nfo.create"] = "create a movie.nfo where there is none",
         ["held.Offline"] = "offline",
     };
 
@@ -311,7 +333,6 @@ public static class Text
         ["settings.reads"] = "Laufwerk schonen, wenn andere Programme mehr lesen als (MB/s)",
         ["settings.resume"] = "Weitermachen nach ruhiger Zeit von (Sekunden)",
         ["settings.quiet"] = "Ruhezeiten, eine pro Zeile (z. B. 18:00-23:30)",
-        ["settings.tags.later"] = "Hier wird der Tag-Wortschatz gepflegt: Genres, Unterbegriffe, Darsteller, Studios, Serien, freie Tags und Synonyme. Das kommt mit dem Tag-Teil von MediaWizz.",
         ["settings.add"] = "Hinzufügen…",
         ["settings.remove"] = "Entfernen",
         ["settings.save"] = "Speichern",
@@ -336,9 +357,11 @@ public static class Text
               untag PFAD TAG…        Entfernt Tags
               retag ALT NEU          Benennt ein Tag überall um; ALT bleibt als Synonym
               find TAG               Listet die Dateien mit einem Tag
+              write-tags PFAD        Schreibt die Tags erneut an alle Stellen, z. B. fehlende movie.nfo
               import-tags PFAD       Übernimmt Tags aus VideoTags, descript.ion oder KDE
               settings               Zeigt die verwendete Einstellungsdatei
-              install [--data DIR]   Richtet Dienst und Tray ein (Administrator)
+              install [--data DIR] [--protect]
+                                     Richtet Dienst und Tray ein (Administrator)
               uninstall              Entfernt Dienst und Tray-Autostart (Administrator)
               version                Zeigt die Version
             """,
@@ -420,6 +443,27 @@ public static class Text
         ["kind.Studio"] = "Studio",
         ["kind.Series"] = "Serie",
         ["kind.Free"] = "Freies Tag",
+        ["shell.tags"] = "Tags bearbeiten…",
+        ["tags.title"] = "MediaWizz – Tags",
+        ["tags.filter"] = "Tippen zum Filtern, Enter hakt den ersten Treffer an",
+        ["tags.selected"] = "{0:N0} Einträge ausgewählt",
+        ["tags.files"] = "{0:N0} Dateien",
+        ["tags.new"] = "neu",
+        ["tags.add"] = "„{0}“ als neues Tag aufnehmen",
+        ["tags.chosen"] = "Gewählt: {0}",
+        ["tags.name"] = "Tag",
+        ["tags.kind"] = "Art",
+        ["tags.parent"] = "Gehört zu",
+        ["tags.synonyms"] = "Synonyme (mit Komma)",
+        ["tags.count"] = "Dateien",
+        ["tags.help"] = "An den Dateien steht der Name eines Tags, Synonyme führen dorthin. „Gehört zu“ nennt das Tag über einem Unterbegriff. Ein neuer Name wird bei allen Dateien übernommen, der alte bleibt als Synonym.",
+        ["tags.suggest"] = "Genres aus den Ordnernamen aufnehmen",
+        ["tags.stream"] = "Tags an der Datei speichern (NTFS-Stream xdg.tags)",
+        ["tags.descript"] = "Tags in descript.ion speichern (Take Command, Dateimanager)",
+        ["tags.nfo"] = "Tags für Kodi und Plex (.nfo, nur bei Filmen)",
+        ["nfo.off"] = "keine",
+        ["nfo.update"] = "nur, wo es schon eine .nfo gibt",
+        ["nfo.create"] = "movie.nfo anlegen, wo noch keine ist",
         ["held.Offline"] = "nicht erreichbar",
     };
 }

@@ -19,6 +19,23 @@ public sealed partial class Database
         }
     }
 
+    /// <summary>All folders that hold known files.</summary>
+    public IReadOnlyList<string> Folders()
+    {
+        lock (_viewGate)
+        {
+            using var cmd = View("SELECT path FROM files WHERE state <> 'deleted'");
+            using var r = cmd.ExecuteReader();
+            var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (r.Read())
+            {
+                var path = r.GetString(0);
+                folders.Add(path[..Math.Max(0, path.LastIndexOf('\\'))]);
+            }
+            return folders.ToList();
+        }
+    }
+
     public List<string> TagsOf(long fileId)
     {
         lock (_gate)

@@ -10,7 +10,7 @@ Planned, in this order:
 2. **Measure** (done): technical data per file, one hidden `.movie.yaml` per folder
 3. **Check** (done): playability (full decode), CRC32 in an NTFS stream, `.sfv` and database, bit-rot alarm, Explorer right-click
 4. **Home Assistant** (done): status over MQTT or webhook, commands
-5. **Tags** (this version: command line; the windows are next): controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
+5. **Tags** (this version): controlled vocabulary, synonyms, `movie.nfo` for Kodi and Plex, edit window
 6. **Explorer column**: tags as a column and in the properties
 7. **Review**: contact sheets and targeted previews
 
@@ -36,7 +36,7 @@ mwz install
 mwz install --data E:\Data\MediaWizz
 ```
 
-The first form keeps database, settings, logs and backups in `C:\ProgramData\MediaWizz`, the second elsewhere. Install registers the service (delayed automatic start, restarts after a crash) and starts the tray icon at every sign-in. It also closes the program folder: from then on only administrators can change what is in it, so unpack MediaWizz into a folder of its own. `mwz uninstall` removes both and leaves the data folder.
+The first form keeps database, settings, logs and backups in `C:\ProgramData\MediaWizz`, the second elsewhere. Install registers the service (delayed automatic start, restarts after a crash) and starts the tray icon at every sign-in. With `--protect` only administrators can change the program folder from then on. That is advisable on a computer with several users: outside `C:\Program Files` Windows usually lets every user write, and whoever can replace the program gets the rights of the system. `mwz uninstall` removes both and leaves the data folder.
 
 Then open **Settings…** from the tray icon and add the folders to watch.
 
@@ -50,7 +50,7 @@ Everything specific to a collection is a setting, not code. The settings window 
 - **Checking**: check videos completely, checksums, where to store them, ffmpeg
 - **Load protection**: processor limit, read limit for other programs, calm period, quiet hours
 - **Home Assistant**: connection over MQTT or webhook
-- **Tags**: the tag vocabulary (for now in `mediawizz.yaml` and with `mwz`)
+- **Tags**: the tag vocabulary, where to store tags, `.nfo`
 
 The service owns the settings file `mediawizz.yaml` in the data folder; the window asks the service to save. Editing the file by hand is fine while the service is stopped.
 
@@ -118,10 +118,12 @@ tags:
     parent: Drama
   stream: true      # NTFS stream xdg.tags of the file
   descript: true    # descript.ion, shown by Take Command and file managers
-  nfo: update       # off, update (existing files only), create
+  nfo: create       # off, update (existing files only), create
 ```
 
-The media files themselves are never changed, and their dates stay. Tags also stand in the results file of the folder and come back from there. For Kodi and Plex they go to the `.nfo` of a movie, genres as `<genre>`, all others with their parents as `<tag>`; entries from elsewhere stay. With `create`, a movie without an `.nfo` gets a small `movie.nfo` when it is tagged. Mind that Kodi and Plex then no longer look it up online.
+The media files themselves are never changed, and their dates stay. Tags also stand in the results file of the folder and come back from there. For Kodi and Plex they go to the `.nfo` of a movie, genres as `<genre>`, all others with their parents as `<tag>`; entries from elsewhere stay. A movie without an `.nfo` gets a small `movie.nfo` when it is tagged. Kodi and Plex then no longer look it up online; if you want that, choose `update`.
+
+The window opens from the Explorer menu (**Edit tags…**) for one or many files and folders. Typing filters the vocabulary, Enter ticks the first match; a new word has to be added on purpose. The vocabulary itself is on the page **Tags** of the settings.
 
 ### Home Assistant
 
@@ -169,6 +171,7 @@ mwz tag PATH TAG…       add tags (--new: also words the vocabulary lacks)
 mwz untag PATH TAG…     remove tags
 mwz retag OLD NEW       rename a tag everywhere, or join it with another
 mwz find TAG            files with a tag
+mwz write-tags PATH     write the tags to all places again
 mwz import-tags PATH    take over tags from VideoTags, descript.ion or KDE
 mwz settings    path of the settings file in use
 mwz version

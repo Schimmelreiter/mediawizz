@@ -10,6 +10,7 @@ namespace MediaWizz.App;
 /// MediaWizz.exe tray      – the tray icon (default, started at sign-in)
 /// MediaWizz.exe settings  – only the settings window
 /// MediaWizz.exe check X   – asks the service to check a file or folder (Explorer menu)
+/// MediaWizz.exe tags X    – window for the tags of the selected files (Explorer menu)
 /// MediaWizz.exe measure   – helper of the service that reads technical data
 /// The command line tool is mwz.exe.
 /// </summary>
@@ -29,6 +30,13 @@ internal static class Program
             case "check":
                 Text.Use(null);
                 return Check(args.ElementAtOrDefault(1));
+            case "tags":
+                ApplicationConfiguration.Initialize();
+                Text.Use(null);
+                // "%1" of a drive root arrives as E:\" because the backslash escapes the quote.
+                if (args.ElementAtOrDefault(1)?.TrimEnd('"') is { Length: > 0 } selected && Gather.Paths(selected) is { } paths)
+                    Application.Run(new TagForm(paths));
+                return 0;
             case "measure":
                 return MeasureServer.Run();
             case "settings":

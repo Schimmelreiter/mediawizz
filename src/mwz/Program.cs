@@ -34,8 +34,9 @@ internal static class Program
                 "retag" => await Tags(new PipeRequest("tags.rename", Remove: args.Skip(1).Take(1).ToList(), Add: args.Skip(2).Take(1).ToList())),
                 "find" => await List(new PipeRequest("tags.find", Path: args.ElementAtOrDefault(1) ?? "")),
                 "import-tags" => await Tags(new PipeRequest("tags.import", Path: Path.GetFullPath(args.ElementAtOrDefault(1) ?? "."))),
+                "write-tags" => await Tags(new PipeRequest("tags.write", Path: Path.GetFullPath(args.ElementAtOrDefault(1) ?? "."))),
                 "settings" => Print(DataLocation.SettingsFile(DataLocation.Resolve(Option(args, "--data"), WindowsPlatform.RegistryDataDirectory))),
-                "install" => Install(Option(args, "--data")),
+                "install" => Install(args, Option(args, "--data")),
                 "uninstall" => Uninstall(),
                 _ => Fail(Text.Get("cli.unknown", command) + Environment.NewLine + Environment.NewLine + Text.Get("cli.usage")),
             };
@@ -156,30 +157,40 @@ internal static class Program
         return response.Files is { Count: > 0 } ? 0 : Print(Text.Get("tags.none"));
     }
 
-    private const string ShellVerb = "MediaWizz.Check";
+    private static readonly (string Verb, string Text, string Mode)[] ShellVerbs =
+    [
+        ("MediaWizz.Check", "shell.check", "check"),
+        ("MediaWizz.Tags", "shell.tags", "tags"),
+    ];
 
     private static IEnumerable<string> ShellPlaces() =>
-        new Settings().Extensions.Select(e => $@"SOFTWARE\Classes\SystemFileAssociations\{e}\shell\{ShellVerb}")
-            .Append($@"SOFTWARE\Classes\Directory\shell\{ShellVerb}");
+        new Settings().Extensions.Select(e => $@"SOFTWARE\Classes\SystemFileAssociations\{e}\shell")
+            .Append(@"SOFTWARE\Classes\Directory\shell");
 
-    /// <summary>"Check with MediaWizz" in the Explorer menu of media files and folders.</summary>
+    /// <summary>The entries of MediaWizz in the Explorer menu of media files and folders.</summary>
     private static void AddShellMenu(string exe)
     {
         foreach (var place in ShellPlaces())
         {
-            using var key = Registry.LocalMachine.CreateSubKey(place);
-            key.SetValue(null, Text.Get("shell.check"));
-            key.SetValue("Icon", $"\"{exe}\",0");
-            key.SetValue("MultiSelectModel", "Player"); // no limit of 15 files
-            using var command = key.CreateSubKey("command");
-            command.SetValue(null, $"\"{exe}\" check \"%1\"");
+            foreach (var (verb, text, mode) in ShellVerbs)
+            {
+                using var key = Registry.LocalMachine.CreateSubKey($@"{place}\{verb}");
+                key.SetValue(null, Text.Get(text));
+                key.SetValue("Icon", $"\"{exe}\",0");
+                key.SetValue("MultiSelectModel", "Player"); // no limit of 15 files
+                using var command = key.CreateSubKey("command");
+                command.SetValue(null, $"\"{exe}\" {mode} \"%1\"");
+            }
         }
     }
 
     private static void RemoveShellMenu()
     {
         foreach (var place in ShellPlaces())
-            Registry.LocalMachine.DeleteSubKeyTree(place, throwOnMissingSubKey: false);
+        {
+            foreach (var (verb, _, _) in ShellVerbs)
+                Registry.LocalMachine.DeleteSubKeyTree($@"{place}\{verb}", throwOnMissingSubKey: false);
+        }
     }
 
     private static async Task<int> Simple(string command, string doneKey)
@@ -196,9 +207,10 @@ internal static class Program
     /// <summary>
     /// Registers MediaWizz.exe (next to mwz.exe) as a service that starts
     /// automatically, delayed, and restarts after a crash; adds the tray to
-    /// everyone's sign-in. --data sets the data folder (default C:\ProgramData\MediaWizz).
+    /// everyone's sign-in. --data sets the data folder (default C:\ProgramData\MediaWizz),
+    /// --protect leaves only administrators the right to change the program folder.
     /// </summary>
-    private static int Install(string? data)
+    private static int Install(string[] args, string? data)
     {
         if (!IsAdministrator())
             return Fail(Text.Get("cli.admin"));
@@ -215,7 +227,7 @@ internal static class Program
         var dataDirectory = DataLocation.Resolve(null, WindowsPlatform.RegistryDataDirectory);
         Directory.CreateDirectory(dataDirectory);
 
-        if (!Protect(folder))
+        if (args.Contains("--protect", StringComparer.OrdinalIgnoreCase) && !Protect(folder))
             Console.Error.WriteLine(Text.Get("cli.unprotected", folder));
 
         if (Sc("query", ServiceName) != 0)
