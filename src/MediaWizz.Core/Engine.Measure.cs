@@ -45,7 +45,6 @@ public sealed partial class Engine
             {
                 try
                 {
-                    using var background = _platform.BackgroundMode();
                     WorkOn(db, id, volume.Guid, work);
                 }
                 catch (Exception e)

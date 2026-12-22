@@ -182,6 +182,8 @@ public sealed partial class Engine
         using var stream = task.Checksum ? _platform.OpenShared(physical) : null;
         using var player = play ? _platform.StartPlayer(ffmpeg!, physical, settings.Threads, audio, log) : null;
         work.Player = player;
+        // Only here: the database must not wait with the lowest priority while it is locked for others.
+        using var background = _platform.BackgroundMode();
         var hash = new Crc32();
         var buffer = ArrayPool<byte>.Shared.Rent(Block);
         try

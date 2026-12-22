@@ -383,7 +383,6 @@ public sealed partial class Engine
         // A thread of its own: the background mode (lowest I/O priority) belongs to a thread.
         new Thread(() =>
         {
-            using var background = _platform.BackgroundMode();
             JournalBatch? position = null;
             var first = db.GetJournalPosition(volumeId).NextUsn is null;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -409,6 +408,7 @@ public sealed partial class Engine
                         List<FileSystemInfo> entries;
                         try
                         {
+                            using var background = _platform.BackgroundMode();
                             entries = new DirectoryInfo(folder).EnumerateFileSystemInfos("*", new EnumerationOptions
                             {
                                 AttributesToSkip = FileAttributes.ReparsePoint,
@@ -526,9 +526,19 @@ public sealed partial class Engine
 
     public ServiceStatus Status()
     {
+        // The database first and without holding the lock: the work must not wait for a status request.
+        var db = _db;
+        var ffmpeg = Ffmpeg();
+        CheckSettings check;
+        lock (_gate)
+            check = _settings.Check;
+        var files = db?.CountFiles() ?? 0;
+        var waiting = db?.CountWaiting() ?? 0;
+        var (toCheck, bytes) = db?.CountToCheck(check, ffmpeg is not null) ?? (0, 0);
+        var problems = db?.CountProblems() ?? 0;
+        var events = db?.RecentEvents(10).Select(e => $"{e.Time} {e.Kind} {e.Path} {e.Detail}".TrimEnd()).ToList() ?? [];
         lock (_gate)
         {
-            var db = _db;
             var volumes = _volumes.Select(v =>
             {
                 var d = _decisions.FirstOrDefault(x => x.Volume == v.Guid) ?? new VolumeDecision(v.Guid, PauseReason.Offline, 0);
@@ -539,9 +549,6 @@ public sealed partial class Engine
                     text += $" ({current})";
                 return new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text);
             }).ToList();
-            var waiting = db?.CountWaiting() ?? 0;
-            var ffmpeg = Ffmpeg();
-            var (toCheck, bytes) = db?.CountToCheck(_settings.Check, ffmpeg is not null) ?? (0, 0);
             var state = _governor.UserPaused ? "paused"
                 : _walking.Count > 0 || _measuring.Count > 0 ? "running"
                 : "idle";
@@ -550,16 +557,16 @@ public sealed partial class Engine
                 state,
                 Text.Get("state." + state),
                 _governor.UserPaused,
-                db?.CountFiles() ?? 0,
+                files,
                 waiting,
                 _dataDirectory,
                 SettingsFile,
                 volumes,
-                db?.RecentEvents(10).Select(e => $"{e.Time} {e.Kind} {e.Path} {e.Detail}".TrimEnd()).ToList() ?? [],
+                events,
                 toCheck,
                 bytes,
-                db?.CountProblems() ?? 0,
-                _settings.Check.Playback && ffmpeg is null ? Text.Get("hint.ffmpeg") : null,
+                problems,
+                check.Playback && ffmpeg is null ? Text.Get("hint.ffmpeg") : null,
                 _notices.ToList());
         }
     }

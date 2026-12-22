@@ -63,7 +63,7 @@ internal static class Program
 
     private static async Task<int> Status()
     {
-        var response = await Pipe.AskAsync(new PipeRequest("status"), TimeSpan.FromSeconds(5));
+        var response = await Pipe.AskAsync(new PipeRequest("status"), TimeSpan.FromSeconds(15));
         if (response?.Status is not { } s)
             return Fail(Text.Get("cli.noservice"));
         Console.WriteLine($"MediaWizz {s.Version}: {s.StateText}");
@@ -135,7 +135,7 @@ internal static class Program
 
     private static async Task<int> Simple(string command, string doneKey)
     {
-        var response = await Pipe.AskAsync(new PipeRequest(command), TimeSpan.FromSeconds(5));
+        var response = await Pipe.AskAsync(new PipeRequest(command), TimeSpan.FromSeconds(15));
         if (response is null)
             return Fail(Text.Get("cli.noservice"));
         return response.Ok ? Print(Text.Get(doneKey)) : Fail(Text.Get("cli.failed", response.Error ?? ""));

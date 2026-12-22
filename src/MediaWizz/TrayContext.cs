@@ -54,7 +54,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private async Task Refresh()
     {
-        var response = await Pipe.AskAsync(new PipeRequest("status"), TimeSpan.FromSeconds(3));
+        var response = await Pipe.AskAsync(new PipeRequest("status"), TimeSpan.FromSeconds(15));
         Show(response?.Status);
     }
 
