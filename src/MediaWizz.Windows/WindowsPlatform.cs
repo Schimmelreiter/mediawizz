@@ -166,6 +166,9 @@ public sealed class WindowsPlatform : IPlatform
     public JournalBatch ReadJournal(VolumeInfo volume, long? journalId, long? nextUsn) =>
         UsnJournal.Read(volume, journalId, nextUsn);
 
+    public bool ContentWrittenSince(VolumeInfo volume, long journalId, long usn, long fileReference) =>
+        UsnJournal.ContentWrittenSince(volume, journalId, usn, fileReference);
+
     public long? FileReference(string physicalPath)
     {
         using var handle = CreateFileW(LongPath(physicalPath), FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,

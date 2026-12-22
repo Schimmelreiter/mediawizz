@@ -18,6 +18,9 @@ internal static class UsnJournal
     private const uint DataReasons = USN_REASON_DATA_OVERWRITE | USN_REASON_DATA_EXTEND
                                      | USN_REASON_DATA_TRUNCATION | USN_REASON_BASIC_INFO_CHANGE;
 
+    /// <summary>The content was written, not only dates or attributes.</summary>
+    private const uint ContentReasons = USN_REASON_DATA_OVERWRITE | USN_REASON_DATA_EXTEND | USN_REASON_DATA_TRUNCATION;
+
     /// <summary>A named stream was added, written or removed. Tags live in one.</summary>
     private const uint StreamReasons = USN_REASON_NAMED_DATA_OVERWRITE | USN_REASON_NAMED_DATA_EXTEND
                                        | USN_REASON_NAMED_DATA_TRUNCATION | USN_REASON_STREAM_CHANGE;
@@ -61,6 +64,10 @@ internal static class UsnJournal
                         return new JournalBatch(current, Query(handle).NextUsn, [], true);
                     if (error == ERROR_HANDLE_EOF)
                         break;
+                    // The stored position is not the start of an entry: the volume was set back to an
+                    // earlier state (a shadow copy, an image) and its journal has grown past it since.
+                    if (error == ERROR_INVALID_PARAMETER && position == nextUsn.Value)
+                        return new JournalBatch(current, Query(handle).NextUsn, [], true);
                     throw new Win32Exception(error, $"read journal of {volume.Mount}");
                 }
                 var next = Marshal.ReadInt64(buffer);
@@ -88,6 +95,58 @@ internal static class UsnJournal
             Marshal.FreeHGlobal(input);
         }
         return new JournalBatch(current, position, changes, false);
+    }
+
+    /// <summary>
+    /// Whether the content of a file was written from a position of the journal up
+    /// to now. Every entry counts, also that of a file still open: the journal
+    /// notes a write when it begins. True when the journal cannot tell.
+    /// </summary>
+    public static bool ContentWrittenSince(VolumeInfo volume, long journalId, long usn, long fileReference)
+    {
+        using var handle = CreateFileW(volume.Guid.TrimEnd('\\'), GENERIC_READ, FILE_SHARE_ALL, IntPtr.Zero,
+            OPEN_EXISTING, 0, IntPtr.Zero);
+        if (handle.IsInvalid)
+            return true;
+        var data = Query(handle);
+        if ((long)data.UsnJournalID != journalId || usn < data.FirstUsn || usn > data.NextUsn)
+            return true;
+        const uint written = ContentReasons | USN_REASON_FILE_CREATE | USN_REASON_FILE_DELETE;
+        var position = usn;
+        var buffer = Marshal.AllocHGlobal(BufferSize);
+        var input = Marshal.AllocHGlobal(Marshal.SizeOf<READ_USN_JOURNAL_DATA_V0>());
+        try
+        {
+            for (var records = 0; records < MaxRecordsPerCall;)
+            {
+                Marshal.StructureToPtr(new READ_USN_JOURNAL_DATA_V0
+                {
+                    StartUsn = position,
+                    ReasonMask = 0xFFFFFFFF,
+                    UsnJournalID = data.UsnJournalID,
+                }, input, false);
+                if (!DeviceIoControl(handle, FSCTL_READ_USN_JOURNAL, input, Marshal.SizeOf<READ_USN_JOURNAL_DATA_V0>(),
+                        buffer, BufferSize, out var returned, IntPtr.Zero))
+                    return Marshal.GetLastWin32Error() != ERROR_HANDLE_EOF;
+                var next = Marshal.ReadInt64(buffer);
+                for (var offset = 8; offset < returned; records++)
+                {
+                    var record = Parse(buffer + offset);
+                    offset += record.Length;
+                    if (record.File == fileReference && (record.Reason & written) != 0)
+                        return true;
+                }
+                if (returned <= 8 || next == position)
+                    return false;
+                position = next;
+            }
+            return true; // more happened than is worth reading: not sure, so nothing is concluded
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+            Marshal.FreeHGlobal(input);
+        }
     }
 
     /// <summary>Current journal; creates one (64 MB) if the volume has none.</summary>
@@ -124,7 +183,7 @@ internal static class UsnJournal
         }
     }
 
-    internal readonly record struct Record(int Length, long File, long Parent, uint Reason, bool Directory, string Name);
+    internal readonly record struct Record(int Length, long File, long Parent, uint Reason, bool Directory, string Name, long Usn = 0);
 
     /// <summary>Reads a USN_RECORD_V2 or V3 (V3 has 128-bit IDs; NTFS uses the low 64 bits).</summary>
     private static Record Parse(IntPtr p)
@@ -151,7 +210,7 @@ internal static class UsnJournal
         var nameLength = Marshal.ReadInt16(p, rest + 32);
         var nameOffset = Marshal.ReadInt16(p, rest + 34);
         var name = Marshal.PtrToStringUni(p + nameOffset, nameLength / 2) ?? "";
-        return new Record(length, file, parent, reason, (attributes & 0x10) != 0, name);
+        return new Record(length, file, parent, reason, (attributes & 0x10) != 0, name, Marshal.ReadInt64(p, rest));
     }
 
     private static void Fold(Record r, Dictionary<long, (uint Reasons, string? OldPath)> pending, PathCache paths,
@@ -175,6 +234,7 @@ internal static class UsnJournal
         var created = (reasons & USN_REASON_FILE_CREATE) != 0;
         var deleted = (reasons & USN_REASON_FILE_DELETE) != 0;
         var streams = (reasons & StreamReasons) != 0;
+        var data = (reasons & ContentReasons) != 0;
         if (created && deleted)
             return; // a temporary file
 
@@ -185,11 +245,11 @@ internal static class UsnJournal
         else if (path is null)
             return; // deleted later; that entry follows
         else if ((reasons & USN_REASON_RENAME_NEW_NAME) != 0 && !created)
-            changes.Add(new Change(ChangeKind.Renamed, path, oldPath, r.File, r.Directory, streams));
+            changes.Add(new Change(ChangeKind.Renamed, path, oldPath, r.File, r.Directory, streams, data, r.Usn));
         else if (created)
             changes.Add(new Change(ChangeKind.Created, path, null, r.File, r.Directory));
         else if ((reasons & (DataReasons | StreamReasons | USN_REASON_HARD_LINK_CHANGE)) != 0)
-            changes.Add(new Change(ChangeKind.Modified, path, null, r.File, r.Directory, streams));
+            changes.Add(new Change(ChangeKind.Modified, path, null, r.File, r.Directory, streams, data, r.Usn));
     }
 
     /// <summary>Folder paths by file ID, looked up through the volume.</summary>

@@ -24,6 +24,7 @@ internal static class Native
     public const int ERROR_JOURNAL_DELETE_IN_PROGRESS = 1178;
     public const int ERROR_JOURNAL_ENTRY_DELETED = 1181;
     public const int ERROR_HANDLE_EOF = 38;
+    public const int ERROR_INVALID_PARAMETER = 87;
 
     public const uint USN_REASON_DATA_OVERWRITE = 0x00000001;
     public const uint USN_REASON_DATA_EXTEND = 0x00000002;

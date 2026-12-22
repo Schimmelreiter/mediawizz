@@ -44,7 +44,10 @@ public sealed partial class Engine
         {
             work.Checking = false;
             if (!db.IsWantedByHand(volumeId))
+            {
+                LookAtStreams(db, volumeId, guid);
                 MeasureVolume(db, volumeId, guid, work.Measurer);
+            }
             RankFiles(db);
             CheckSettings settings;
             lock (_gate)

@@ -50,6 +50,7 @@ public sealed partial class Engine
         _dataDirectory = dataDirectory;
         _log = log;
         _governor = new LoadGovernor(_settings.Load, []);
+        WrittenSince = JournalKnowsWrite;
         _home = new HomeAssistantLink(Status, Execute, text => _platform.Unprotect(text), log);
     }
 
@@ -341,6 +342,15 @@ public sealed partial class Engine
                     break;
                 if (oldLogical is null || logical is null || db.Rename(oldLogical, logical, folder: true) == 0)
                     NeedsWalk(volumeGuid); // came in, went out, or several folders were renamed at once
+                // Tags that stayed with a name now belong to another file, which does not carry them yet.
+                if (logical is not null && !paths.IsExcluded(logical))
+                {
+                    foreach (var (file, _) in db.TaggedUnder(logical))
+                    {
+                        if (paths.ToPhysical(file.Path) is { } physical && Exists(physical))
+                            SyncTags(db, file, physical, emptyCounts: false);
+                    }
+                }
                 // The results file travels with its folder, so nothing is written and nothing else tells.
                 foreach (var place in new[] { oldLogical, logical }.OfType<string>().Where(p => !paths.IsExcluded(p)))
                     TellFolder(place);
@@ -360,8 +370,19 @@ public sealed partial class Engine
                         }
                     }
                     See(db, volumeId, logical!, change.PhysicalPath);
-                    if (db.Find(logical!) is { } tagged && (change.Streams || (change.Kind == ChangeKind.Renamed && db.TagsOf(tagged.Id).Count > 0)))
-                        SyncTags(db, tagged, change.PhysicalPath, emptyCounts: change.Streams, writeAgain: change.Kind == ChangeKind.Renamed);
+                    if (db.Find(logical!) is { } tagged)
+                    {
+                        var hasTags = db.TagsOf(tagged.Id).Count > 0;
+                        // Written anew: the stream went with the old content, whatever was known about it.
+                        if (change.Data && hasTags)
+                            db.SetTagStream(tagged.Id, null);
+                        if (change.Streams || ((change.Data || change.Kind == ChangeKind.Renamed) && hasTags))
+                        {
+                            SyncTags(db, tagged, change.PhysicalPath, emptyCounts: change.Streams && !change.Data,
+                                writeAgain: change.Kind == ChangeKind.Renamed,
+                                writtenSince: () => WrittenSince(volumeId, volumeGuid, change));
+                        }
+                    }
                 }
                 foreach (var record in gone)
                     db.MarkDeleted(record.Path, volumeId, change.FileReference); // moved out of the collection, or a link removed
@@ -376,6 +397,28 @@ public sealed partial class Engine
 
     /// <summary>Replaced in the tests, which have no Windows paths.</summary>
     internal Func<string, bool> Exists { get; set; } = File.Exists;
+
+    /// <summary>
+    /// Whether the content of the file was written after a journal entry. The
+    /// journal is read with a delay: an entry about the streams of a file may be
+    /// looked at when the file has long been written anew, which takes all its
+    /// streams away. Replaced in the tests, which have no journal.
+    /// </summary>
+    internal Func<long, string, Change, bool> WrittenSince { get; set; }
+
+    private bool JournalKnowsWrite(long volumeId, string volumeGuid, Change change)
+    {
+        try
+        {
+            return _volumes.FirstOrDefault(v => v.Guid == volumeGuid) is not { } volume
+                || _db?.GetJournalPosition(volumeId) is not ({ } journal, _)
+                || _platform.ContentWrittenSince(volume, journal, change.Usn, change.FileReference);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            return true; // not known, so nothing is concluded from a missing stream
+        }
+    }
 
     private void See(Database db, long volumeId, string logical, string physical)
     {

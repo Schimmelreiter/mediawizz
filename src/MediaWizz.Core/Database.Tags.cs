@@ -80,6 +80,37 @@ public sealed partial class Database
         }
     }
 
+    /// <summary>
+    /// The file ID under which the stream with the tags was last seen or written,
+    /// or null. Only a stream known to have been at this very file can have been
+    /// removed from it on purpose.
+    /// </summary>
+    public long? TagStreamOf(long fileId)
+    {
+        lock (_gate)
+            return Scalar("SELECT tag_stream FROM files WHERE id = $id", ("$id", fileId)) is long reference ? reference : null;
+    }
+
+    public void SetTagStream(long fileId, long? reference)
+    {
+        lock (_gate)
+            Execute("UPDATE files SET tag_stream = $r WHERE id = $id AND tag_stream IS NOT $r", ("$r", reference), ("$id", fileId));
+    }
+
+    /// <summary>Tagged files of a volume whose stream is not known to exist: never looked at, lost, or not written yet.</summary>
+    public IReadOnlyList<FileRecord> TaggedWithoutStream(long volumeId, int count)
+    {
+        lock (_gate)
+        {
+            using var cmd = Command($"""
+                SELECT {Columns} FROM files
+                WHERE volume_id = $v AND state <> 'deleted' AND tag_stream IS NULL AND id IN (SELECT file_id FROM tags)
+                ORDER BY path LIMIT $n
+                """, ("$v", volumeId), ("$n", count));
+            return ReadAll(cmd).ToList();
+        }
+    }
+
     public void SetTags(FileRecord file, IReadOnlyList<string> tags)
     {
         lock (_gate)

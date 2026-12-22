@@ -29,7 +29,7 @@ public sealed record FileRecord(
 /// </summary>
 public sealed partial class Database : IDisposable
 {
-    public const int SchemaVersion = 5;
+    public const int SchemaVersion = 6;
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
 
@@ -154,6 +154,16 @@ public sealed partial class Database : IDisposable
                 COMMIT;
                 """);
         }
+        if (version < 6)
+        {
+            // The file ID under which the stream with the tags was last seen or written; empty when it is not known to exist.
+            Execute("""
+                BEGIN;
+                ALTER TABLE files ADD COLUMN tag_stream INTEGER;
+                PRAGMA user_version = 6;
+                COMMIT;
+                """);
+        }
     }
 
     // ---- volumes ----------------------------------------------------------
@@ -235,6 +245,7 @@ public sealed partial class Database : IDisposable
                     crc_found = CASE WHEN $e THEN NULL ELSE crc_found END,
                     crc_note = CASE WHEN $e THEN NULL ELSE crc_note END,
                     priority = CASE WHEN $e AND coalesce(priority, 0) < 2 THEN 2 ELSE priority END,
+                    tag_stream = CASE WHEN $e THEN NULL ELSE tag_stream END,
                     missing_since = NULL, changed = CASE WHEN $e THEN $t ELSE changed END
                 WHERE id = $id
                 """, ("$v", volumeId), ("$r", fileReference), ("$s", size), ("$m", modifiedTicks),
@@ -285,11 +296,27 @@ public sealed partial class Database : IDisposable
             if (LibraryPaths.Same(oldPath, newPath))
                 return 0;
             int count;
+            // A file that already exists under the new name is replaced by the renamed one. Its
+            // tags stay with the name unless the renamed file has its own: mostly it is the same
+            // film in a better copy, and a file that returns under its old name keeps them as well.
+            List<(string Path, long Id, List<string> Tags)> replaced = [];
+            void Inherit()
+            {
+                foreach (var (path, id, tags) in replaced)
+                {
+                    if (Find(path) is not { } now || now.Id == id || TagsLocked(now.Id).Count > 0)
+                        continue;
+                    for (var i = 0; i < tags.Count; i++)
+                        Execute("INSERT OR IGNORE INTO tags(file_id, position, tag) VALUES($id, $n, $t)", ("$id", now.Id), ("$n", i), ("$t", tags[i]));
+                }
+            }
             if (!folder)
             {
-                // A file that already exists under the new name is replaced by the renamed one.
+                if (Find(newPath) is { } old && TagsLocked(old.Id) is { Count: > 0 } tags)
+                    replaced.Add((newPath, old.Id, tags));
                 Execute("DELETE FROM files WHERE path = $n", ("$n", newPath));
                 count = Execute("UPDATE files SET path = $n WHERE path = $o", ("$n", newPath), ("$o", oldPath));
+                Inherit();
                 if (Find(newPath)?.VolumeId is { } volume)
                 {
                     MarkDirtyLocked(oldPath, volume);
@@ -300,10 +327,20 @@ public sealed partial class Database : IDisposable
             {
                 // The folder file moves along and holds names only, so nothing has to be rewritten.
                 var (from, to) = Range(oldPath);
+                var (newFrom, newTo) = Range(newPath);
+                using (var cmd = Command("SELECT id, path FROM files WHERE path > $f AND path < $u AND id IN (SELECT file_id FROM tags)",
+                           ("$f", newFrom), ("$u", newTo)))
+                {
+                    using var r = cmd.ExecuteReader();
+                    while (r.Read())
+                        replaced.Add((r.GetString(1), r.GetInt64(0), []));
+                }
+                replaced = replaced.Select(x => (x.Path, x.Id, TagsLocked(x.Id))).ToList();
                 count = Execute("""
                     UPDATE OR REPLACE files SET path = $n || substr(path, length($o) + 1)
                     WHERE path > $f AND path < $u
                     """, ("$n", newPath.TrimEnd('\\')), ("$o", oldPath.TrimEnd('\\')), ("$f", from), ("$u", to));
+                Inherit();
             }
             if (count > 0)
                 AddEventLocked("renamed", newPath, folder ? $"{oldPath} ({count})" : oldPath);

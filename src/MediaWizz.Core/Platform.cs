@@ -20,9 +20,12 @@ public enum ChangeKind
 /// One entry of a volume's change journal, already folded per file. The path is
 /// null for a deletion whose folder is gone too; the file ID identifies the file.
 /// <paramref name="Streams"/>: a named stream was written or removed, perhaps the tags.
+/// <paramref name="Data"/>: the content itself was written as well. Writing a file anew
+/// takes its named streams away, which is not the same as somebody removing the tags.
+/// <paramref name="Usn"/>: where in the journal the entry ends.
 /// </summary>
 public sealed record Change(ChangeKind Kind, string? PhysicalPath, string? OldPhysicalPath, long FileReference, bool IsDirectory,
-    bool Streams = false);
+    bool Streams = false, bool Data = false, long Usn = 0);
 
 /// <summary>
 /// What the journal reported since the stored position. <paramref name="Lost"/>
@@ -50,6 +53,14 @@ public interface IPlatform
     double ReadBytesPerSecond(VolumeInfo volume);
 
     JournalBatch ReadJournal(VolumeInfo volume, long? journalId, long? nextUsn);
+
+    /// <summary>
+    /// Whether the journal holds a write to the content of this file from the given
+    /// position up to this moment, finished or not. The journal is read with a
+    /// delay, so an entry may describe a file that has been written anew since.
+    /// True as well when that cannot be told.
+    /// </summary>
+    bool ContentWrittenSince(VolumeInfo volume, long journalId, long usn, long fileReference) => true;
 
     /// <summary>NTFS file ID of a file, or null.</summary>
     long? FileReference(string physicalPath);

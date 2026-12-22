@@ -39,6 +39,7 @@ public sealed partial class Engine
             }
             if (!_volumeIds.TryGetValue(volume.Guid, out var id)
                 || (db.NextToMeasure(id, 1).Count == 0 && db.DirtyFolders(id, 1).Count == 0
+                    && !HasStreamsToLook(db, id, volume.Guid)
                     && db.NextToCheck(id, _settings.Check, Ffmpeg() is not null) is null))
                 continue;
             var work = new Measuring(_platform.CreateMeasurer());

@@ -82,6 +82,9 @@ public class StreamsOnly : DispatchProxy
 {
     public Dictionary<string, string> Streams { get; } = [];
 
+    /// <summary>File IDs by path; a file written anew by another program gets a new one.</summary>
+    public Dictionary<string, long> References { get; } = [];
+
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         switch (method!.Name)
@@ -90,6 +93,7 @@ public class StreamsOnly : DispatchProxy
             case nameof(IPlatform.WriteStream): Streams[$"{args![0]}:{args[1]}"] = (string)args[2]!; return null;
             case nameof(IPlatform.DeleteStream): Streams.Remove($"{args![0]}:{args[1]}"); return null;
             case nameof(IPlatform.RealPathOf): return args![0];
+            case nameof(IPlatform.FileReference): return (long?)References.GetValueOrDefault((string)args![0]!, 1);
             default: throw new NotSupportedException(method.Name);
         }
     }
@@ -167,6 +171,101 @@ public sealed class TagEngineTests : IDisposable
         Assert.Contains("  tags: [\"Sea\"]\n", yaml);
         Assert.Equal(["Sea"], FolderFile.Parse(yaml)["two.avi"].Tags);
         _engine.FinishTags();
+    }
+
+    [Fact]
+    public void Tags_stay_with_the_name_when_a_file_is_replaced()
+    {
+        const string film = Root + @"\Drama\One", path = film + @"\one.avi", copy = film + @"\one.new.avi";
+        _db.RecordSeen(path, _volume, 1, 5, 5);
+        _db.SetTags(_db.Find(path)!, ["Sea"]);
+
+        // A better copy under another name, moved over the old file.
+        _db.RecordSeen(copy, _volume, 2, 6, 6);
+        _db.MarkDeleted(path, _volume, 1);
+        Assert.Equal(1, _db.Rename(copy, path, folder: false));
+        Assert.Equal((2L, 6L), (_db.Find(path)!.FileReference, _db.Find(path)!.Size));
+        Assert.Equal(["Sea"], _db.TagsOf(_db.Find(path)!.Id));
+
+        // A copy with tags of its own keeps those.
+        _db.RecordSeen(copy, _volume, 3, 7, 7);
+        _db.SetTags(_db.Find(copy)!, ["Drama"]);
+        _db.Rename(copy, path, folder: false);
+        Assert.Equal(["Drama"], _db.TagsOf(_db.Find(path)!.Id));
+
+        // The same for a whole folder that takes the place of another.
+        const string other = Root + @"\Drama\One (new)";
+        _db.RecordSeen(other + @"\one.avi", _volume, 4, 8, 8);
+        _db.RecordSeen(other + @"\two.avi", _volume, 5, 8, 8);
+        _db.MarkDeleted(path, _volume, 3);
+        Assert.Equal(2, _db.Rename(other, film, folder: true));
+        Assert.Equal(4, _db.Find(path)!.FileReference);
+        Assert.Equal(["Drama"], _db.TagsOf(_db.Find(path)!.Id));
+        Assert.Empty(_db.TagsOf(_db.Find(film + @"\two.avi")!.Id));
+    }
+
+    [Fact]
+    public void A_lost_stream_is_not_a_removal()
+    {
+        var paths = new LibraryPaths([]);
+        paths.Add(Root, Root);
+        _engine.AttachPaths(paths);
+        _engine.Exists = _ => true;
+        var writtenSince = false;
+        _engine.WrittenSince = (_, _, _) => writtenSince;
+        const string path = Root + @"\Drama\One\one.avi", stream = path + ":xdg.tags";
+        _db.RecordSeen(path, _volume, 1, 5, 5);
+        var file = _db.Find(path)!;
+        void Journal(bool data)
+        {
+            _engine.Apply(_db, _volume, new Change(ChangeKind.Modified, path, null, 1, false, Streams: true, Data: data), "v");
+            _engine.FinishTags();
+        }
+
+        // Tags that never were at the file: another program writing a stream of its own removes nothing.
+        _engine.SyncTags(_db, file, path, emptyCounts: false, ["Sea"]);
+        _engine.FinishTags();
+        Assert.Null(_db.TagStreamOf(file.Id));
+        Journal(data: false);
+        Assert.Equal(["Sea"], _db.TagsOf(file.Id));
+
+        // The stream is there; then the file is written anew, which takes every stream away.
+        _streams.Streams[stream] = "Sea";
+        Journal(data: false);
+        Assert.Equal(1, _db.TagStreamOf(file.Id));
+        _streams.Streams.Remove(stream);
+        Journal(data: true);
+        Assert.Equal(["Sea"], _db.TagsOf(file.Id));
+
+        // Another file under this name, and a stream of somebody else in the same breath.
+        _streams.References[path] = 2;
+        Journal(data: false);
+        Assert.Equal(["Sea"], _db.TagsOf(file.Id));
+
+        // The journal is read late: an entry about the streams, and the file has been written anew since.
+        _streams.Streams[stream] = "Sea";
+        Journal(data: false);
+        Assert.Equal(2, _db.TagStreamOf(file.Id));
+        _streams.Streams.Remove(stream);
+        writtenSince = true;
+        Journal(data: false);
+        Assert.Equal(["Sea"], _db.TagsOf(file.Id));
+        // That write itself arrives: nothing known about the stream holds any longer.
+        Journal(data: true);
+        Assert.Null(_db.TagStreamOf(file.Id));
+        writtenSince = false;
+        Journal(data: false);
+        Assert.Equal(["Sea"], _db.TagsOf(file.Id));
+
+        // The stream back at the file and then removed from it alone: that is on purpose.
+        _streams.Streams[stream] = "Sea";
+        Journal(data: false);
+        Assert.Equal(2, _db.TagStreamOf(file.Id));
+        _streams.Streams.Remove(stream);
+        Journal(data: false);
+        Assert.Empty(_db.TagsOf(file.Id));
+        Assert.Null(_db.TagStreamOf(file.Id));
+        Assert.Empty(_db.TaggedWithoutStream(_volume, 10));
     }
 
     [Fact]

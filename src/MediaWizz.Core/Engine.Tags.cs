@@ -314,10 +314,14 @@ public sealed partial class Engine
     /// <summary>
     /// The stream of the file always wins: when others have changed the tags
     /// there, or a new file brings some along, everything else follows. A stream
-    /// that is missing only counts when it was removed on purpose
-    /// (<paramref name="emptyCounts"/>); otherwise it was lost and is written again.
+    /// that is missing only counts when it was removed on purpose: the journal
+    /// reports a change of the streams alone (<paramref name="emptyCounts"/>), the
+    /// stream is known to have been at this very file, and the file has not been
+    /// written since (<paramref name="writtenSince"/>). Otherwise it was lost, for
+    /// example because the file was written anew, and is written again.
     /// </summary>
-    internal void SyncTags(Database db, FileRecord file, string physical, bool emptyCounts, IReadOnlyList<string>? known = null, bool writeAgain = false)
+    internal void SyncTags(Database db, FileRecord file, string physical, bool emptyCounts, IReadOnlyList<string>? known = null, bool writeAgain = false,
+        Func<bool>? writtenSince = null)
     {
         lock (_tagGate)
         {
@@ -328,8 +332,18 @@ public sealed partial class Engine
                 return;
             var old = db.TagsOf(file.Id);
             var now = Tag.Sort(raw.Select(words.Proper));
-            if (now.Count == 0 && !(emptyCounts && settings.Tags.Stream && old.Count > 0))
+            // Most files have no tags and no stream: for those the file is not opened once more.
+            var stored = settings.Tags.Stream ? db.TagStreamOf(file.Id) : null;
+            var reference = settings.Tags.Stream && (raw.Count > 0 || stored is not null) ? _platform.FileReference(physical) : null;
+            var wasThere = reference is not null && stored == reference;
+            if (raw.Count > 0 && reference is not null && !wasThere)
+                db.SetTagStream(file.Id, reference);
+            // Asked last and only when it decides: it reads the journal up to this moment.
+            var onPurpose = now.Count == 0 && emptyCounts && wasThere && old.Count > 0 && !(writtenSince?.Invoke() ?? false);
+            if (now.Count == 0 && !onPurpose)
                 now = Tag.Sort(old.Count > 0 ? old : (known ?? []).Select(words.Proper));
+            if (now.Count == 0 && stored is not null)
+                db.SetTagStream(file.Id, null);
             var inStream = settings.Tags.Stream ? raw : now;
             if (!writeAgain && Tag.SameSet(now, old) && Tag.SameSet(now, inStream))
                 return;
@@ -338,6 +352,60 @@ public sealed partial class Engine
             if (!Tag.SameSet(now, old))
                 _log.Info($"tags from the file: {file.Path} [{string.Join("; ", old)}] -> [{string.Join("; ", now)}]");
             Store(db, [new TagChange(file, now, FromStream: settings.Tags.Stream && raw.SequenceEqual(now))]);
+        }
+    }
+
+    private readonly HashSet<string> _streamsLooked = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True once per run and volume while tagged files are left whose stream nobody has looked at.</summary>
+    private bool HasStreamsToLook(Database db, long volumeId, string guid)
+    {
+        lock (_streamsLooked)
+        {
+            if (_streamsLooked.Contains(guid))
+                return false;
+        }
+        bool wanted;
+        lock (_gate)
+            wanted = _settings.Tags.Stream;
+        if (wanted && db.TaggedWithoutStream(volumeId, 1).Count > 0)
+            return true;
+        lock (_streamsLooked)
+            _streamsLooked.Add(guid);
+        return false;
+    }
+
+    /// <summary>
+    /// Looks once per run at the tagged files of a volume whose stream is not known
+    /// to exist: tags from before this was kept, and streams that could not be
+    /// written. What is missing is written again.
+    /// </summary>
+    private void LookAtStreams(Database db, long volumeId, string guid)
+    {
+        lock (_streamsLooked)
+        {
+            if (!_streamsLooked.Add(guid))
+                return;
+        }
+        LibraryPaths paths;
+        bool wanted;
+        lock (_gate)
+        {
+            paths = _paths;
+            wanted = _settings.Tags.Stream;
+        }
+        if (!wanted)
+            return;
+        foreach (var file in db.TaggedWithoutStream(volumeId, 5000))
+        {
+            if (!WaitForTurn(guid))
+            {
+                lock (_streamsLooked)
+                    _streamsLooked.Remove(guid); // not through: once more when the volume is back
+                return;
+            }
+            if (paths.ToPhysical(file.Path) is { } physical && File.Exists(physical))
+                SyncTags(db, file, physical, emptyCounts: false);
         }
     }
 
@@ -386,7 +454,7 @@ public sealed partial class Engine
         {
             foreach (var change in changes)
             {
-                Attempt(change.File.Path, () => WriteTags(paths, settings.Tags, change));
+                Attempt(change.File.Path, () => WriteTags(db, paths, settings.Tags, change));
                 lock (_unwritten)
                 {
                     if (_unwritten.GetValueOrDefault(change.File.Path) <= 1)
@@ -423,7 +491,7 @@ public sealed partial class Engine
         }
     }
 
-    private void WriteTags(LibraryPaths paths, TagSettings settings, TagChange change)
+    private void WriteTags(Database db, LibraryPaths paths, TagSettings settings, TagChange change)
     {
         if (paths.ToPhysical(change.File.Path) is not { } physical || !File.Exists(physical))
             return;
@@ -433,6 +501,14 @@ public sealed partial class Engine
                 _platform.WriteStream(physical, TagStream, string.Join(',', change.Tags));
             else
                 _platform.DeleteStream(physical, TagStream);
+            try
+            {
+                db.SetTagStream(change.File.Id, change.Tags.Count > 0 ? _platform.FileReference(physical) : null);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The service is stopping; the stream is looked at again after the next start.
+            }
         }
         if (settings.Descript)
             DescriptFile.Save(Path.GetDirectoryName(physical)!, Path.GetFileName(physical), change.Tags);
