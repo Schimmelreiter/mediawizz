@@ -117,6 +117,8 @@ public sealed partial class Engine
             {
                 if (!WaitForTurn(guid))
                     return;
+                if (db.IsWantedByHand(volumeId))
+                    break; // somebody is waiting for a check
                 LibraryPaths paths;
                 Settings settings;
                 lock (_gate)
@@ -141,7 +143,7 @@ public sealed partial class Engine
             if (!WriteFolders(db, volumeId, guid))
                 return;
             if (batch.Count == 0 || db.IsWantedByHand(volumeId))
-                return; // somebody is waiting for a check
+                return;
         }
     }
 
