@@ -29,7 +29,7 @@ public sealed record FileRecord(
 /// </summary>
 public sealed partial class Database : IDisposable
 {
-    public const int SchemaVersion = 7;
+    public const int SchemaVersion = 8;
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
 
@@ -175,6 +175,19 @@ public sealed partial class Database : IDisposable
                     WHERE report LIKE '%"error"%' AND json_valid(report);
                 UPDATE files SET state = 'new', retry_after = 0 WHERE measure_error IS NOT NULL AND state <> 'deleted';
                 PRAGMA user_version = 7;
+                COMMIT;
+                """);
+        }
+        if (version < 8)
+        {
+            // Reports without a duration are made anew: the second opinion may know it,
+            // and some of them describe files that are no media at all.
+            Execute("""
+                BEGIN;
+                UPDATE files SET state = 'new', retry_after = 0
+                    WHERE state NOT IN ('deleted', 'new') AND report IS NOT NULL AND measure_error IS NULL
+                        AND (report NOT LIKE '%"duration":%' OR report LIKE '%"duration":0,%');
+                PRAGMA user_version = 8;
                 COMMIT;
                 """);
         }

@@ -311,3 +311,24 @@ public sealed class UnreadableTests : IDisposable
         Assert.Empty(_db.Problems(10));
     }
 }
+
+public class ReportQualityTests
+{
+    [Fact]
+    public void Knows_what_is_worth_a_second_opinion()
+    {
+        var film = new FileReport { Container = "AVI", Duration = 10, Video = new VideoReport { Width = 640, Height = 480 } };
+        Assert.True(film.HasTracks() && film.IsComplete());
+        // MediaInfo names an archive under a video's name, and a container that holds no tracks.
+        Assert.False(new FileReport { Container = "RAR" }.HasTracks());
+        Assert.False(new FileReport { Container = "MPEG-4", Video = new VideoReport() }.HasTracks());
+        // Sound alone is something to play; without a duration the report is not complete.
+        var sound = new FileReport { Container = "MPEG Audio", Audio = [new AudioReport { Codec = "mp3" }] };
+        Assert.True(sound.HasTracks());
+        Assert.False(sound.IsComplete());
+        sound.Duration = 0;
+        Assert.False(sound.IsComplete());
+        film.Error = "not readable";
+        Assert.False(film.IsComplete());
+    }
+}

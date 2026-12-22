@@ -207,8 +207,8 @@ public sealed partial class Engine
             return;
         }
 
-        // A report without a result is not taken over: the file gets another try.
-        if (known.TryGetValue(info.Name, out var kept) && kept.Measured is not null && kept.Error is null
+        // A report without a result or without a duration is not taken over: the file gets another try.
+        if (known.TryGetValue(info.Name, out var kept) && kept.Measured is not null && kept.IsComplete()
             && kept.Fits(file.Size, file.ModifiedTicks))
         {
             var brought = kept.Tags;
@@ -249,12 +249,25 @@ public sealed partial class Engine
                 }
                 failure = e.Message;
             }
-            if (failure is not null || report!.Error is not null)
+            if (failure is not null || !report!.IsComplete())
             {
-                // MediaInfo gives up on some files that play well, and hangs on a few. ffprobe may know better.
-                if ((asked ? null : Probe(physical)) is { } second)
+                // MediaInfo gives up on some files that play well, hangs on a few, finds no duration in
+                // others, and names things that are no media at all (an archive, a container without
+                // tracks). ffprobe may know better.
+                var second = asked ? null : Probe(physical);
+                if (second is not null && report is { Error: null } && report.HasTracks())
+                {
+                    // MediaInfo knows more about the tracks; only what it lacks is filled in.
+                    report.Duration = second.Duration > 0 ? second.Duration : report.Duration;
+                    report.BitrateKbit ??= second.BitrateKbit;
+                }
+                else if (second is not null)
                 {
                     report = second;
+                }
+                else if (report is { Error: null } && !report.HasTracks())
+                {
+                    report.Error = "not a known media format";
                 }
                 else if (failure is not null)
                 {

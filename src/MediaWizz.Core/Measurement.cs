@@ -42,6 +42,15 @@ public sealed class FileReport
 
     /// <summary>True when the report was made from exactly this state of the file.</summary>
     public bool Fits(long size, long modifiedTicks) => Size == size && Modified == Stamp(modifiedTicks);
+
+    /// <summary>
+    /// Something to play was found: sound, or a picture with a size. MediaInfo also
+    /// names what it merely recognises: an archive, or a container without tracks.
+    /// </summary>
+    public bool HasTracks() => Audio.Count > 0 || Video is { Width: > 0, Height: > 0 };
+
+    /// <summary>Tracks and a duration: nothing a second opinion could add.</summary>
+    public bool IsComplete() => Error is null && HasTracks() && Duration > 0;
 }
 
 public sealed class VideoReport
