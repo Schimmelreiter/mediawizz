@@ -103,3 +103,7 @@ Commands and options are English. Messages are German on a German Windows and En
 | `src/MediaWizz.Windows` | Change journal, disk counters, priorities, pipe access rules |
 | `src/MediaWizz` | `MediaWizz.exe`: service, tray, settings window |
 | `src/mwz` | `mwz.exe`: command line |
+
+## License
+
+MediaWizz is free software under the [GNU General Public License v3.0](LICENSE): you may use, change and pass it on; changed versions that are passed on must stay under the same license, with their source code.

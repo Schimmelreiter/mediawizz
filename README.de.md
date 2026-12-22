@@ -96,3 +96,7 @@ Befehle und Optionen sind englisch. Die Meldungen erscheinen auf einem deutschen
 ## Bauen
 
 .NET-10-SDK. `dotnet build` baut alles (auch unter Linux, zur Kontrolle); `dotnet test tests/MediaWizz.Tests` führt die Tests aus. Jeder Push auf `main` wird auf GitHub gebaut; ein Tag `v*` veröffentlicht ein Release-Zip.
+
+## Lizenz
+
+MediaWizz ist freie Software unter der [GNU General Public License v3.0](LICENSE): Man darf es nutzen, ändern und weitergeben; weitergegebene geänderte Fassungen müssen unter derselben Lizenz und mit Quellcode bleiben. Verbindlich ist der englische Lizenztext.
