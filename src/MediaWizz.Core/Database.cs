@@ -33,6 +33,11 @@ public sealed partial class Database : IDisposable
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
 
+    // A second connection for questions that only look. In WAL mode it never
+    // waits for a write, which can take seconds on a busy drive.
+    private readonly SqliteConnection _view;
+    private readonly Lock _viewGate = new();
+
     public Database(string file)
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(file))!);
@@ -45,6 +50,8 @@ public sealed partial class Database : IDisposable
         _db.Open();
         Execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;");
         Migrate();
+        _view = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+        _view.Open();
     }
 
     public static string Now() => DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
@@ -493,9 +500,9 @@ public sealed partial class Database : IDisposable
 
     public IReadOnlyList<(string Time, string Kind, string? Path, string? Detail)> RecentEvents(int count)
     {
-        lock (_gate)
+        lock (_viewGate)
         {
-            using var cmd = Command("SELECT time, kind, path, detail FROM events ORDER BY id DESC LIMIT $n", ("$n", count));
+            using var cmd = View("SELECT time, kind, path, detail FROM events ORDER BY id DESC LIMIT $n", ("$n", count));
             using var r = cmd.ExecuteReader();
             var list = new List<(string, string, string?, string?)>();
             while (r.Read())
@@ -548,13 +555,22 @@ public sealed partial class Database : IDisposable
 
     private long Count(string sql)
     {
-        lock (_gate)
-            return Convert.ToInt64(Scalar(sql), CultureInfo.InvariantCulture);
+        lock (_viewGate)
+        {
+            using var cmd = View(sql);
+            return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
     }
+
+    private SqliteCommand View(string sql, params (string Name, object? Value)[] args) => Fill(_view.CreateCommand(), sql, args);
 
     private SqliteCommand Command(string sql, params (string Name, object? Value)[] args)
     {
-        var cmd = _db.CreateCommand();
+        return Fill(_db.CreateCommand(), sql, args);
+    }
+
+    private static SqliteCommand Fill(SqliteCommand cmd, string sql, (string Name, object? Value)[] args)
+    {
         cmd.CommandText = sql;
         foreach (var (name, value) in args)
             cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
@@ -573,5 +589,9 @@ public sealed partial class Database : IDisposable
         return cmd.ExecuteScalar();
     }
 
-    public void Dispose() => _db.Dispose();
+    public void Dispose()
+    {
+        _view.Dispose();
+        _db.Dispose();
+    }
 }

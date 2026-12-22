@@ -64,9 +64,9 @@ public sealed partial class Database
     /// <summary>Files and bytes that are still to be checked.</summary>
     public (long Files, long Bytes) CountToCheck(CheckSettings settings, bool canPlay)
     {
-        lock (_gate)
+        lock (_viewGate)
         {
-            using var cmd = Command($"SELECT count(*), coalesce(sum(size), 0) FROM files WHERE {Due}",
+            using var cmd = View($"SELECT count(*), coalesce(sum(size), 0) FROM files WHERE {Due}",
                 ("$play", settings.Playback && canPlay ? 1 : 0), ("$crc", settings.Checksums ? 1 : 0));
             using var r = cmd.ExecuteReader();
             r.Read();
@@ -222,9 +222,9 @@ public sealed partial class Database
 
     public IReadOnlyList<Problem> Problems(int count)
     {
-        lock (_gate)
+        lock (_viewGate)
         {
-            using var cmd = Command($"""
+            using var cmd = View($"""
                 SELECT path, play_state, crc_state, crc_note, report, decoded, verified FROM files
                 WHERE {IsProblem} ORDER BY path LIMIT $n
                 """, ("$n", count));
