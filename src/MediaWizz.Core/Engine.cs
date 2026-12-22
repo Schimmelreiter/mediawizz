@@ -337,6 +337,8 @@ public sealed partial class Engine
                         }
                     }
                     See(db, volumeId, logical!, change.PhysicalPath);
+                    if (db.Find(logical!) is { } tagged && (change.Streams || (change.Kind == ChangeKind.Renamed && db.TagsOf(tagged.Id).Count > 0)))
+                        SyncTags(db, tagged, change.PhysicalPath, emptyCounts: change.Streams, writeAgain: change.Kind == ChangeKind.Renamed);
                 }
                 foreach (var record in gone)
                     db.MarkDeleted(record.Path, volumeId, change.FileReference); // moved out of the collection, or a link removed
@@ -357,8 +359,12 @@ public sealed partial class Engine
         var info = new FileInfo(physical);
         if (!info.Exists)
             return;
-        if (db.RecordSeen(logical, volumeId, _platform.FileReference(physical), info.Length, info.LastWriteTimeUtc.Ticks) != SeenResult.Unchanged)
+        var seen = db.RecordSeen(logical, volumeId, _platform.FileReference(physical), info.Length, info.LastWriteTimeUtc.Ticks);
+        if (seen != SeenResult.Unchanged)
             db.SetArrival(logical);
+        // Not every program takes the streams along when it moves a file to another volume.
+        if (seen == SeenResult.Moved && db.Find(logical) is { } moved)
+            SyncTags(db, moved, physical, emptyCounts: false);
     }
 
     /// <summary>
@@ -472,6 +478,12 @@ public sealed partial class Engine
                         }
                     }
                     db.SetJournalPosition(volumeId, position.JournalId, position.NextUsn);
+                    // Whatever happened to tags meanwhile is not in the journal any more.
+                    foreach (var (file, _) in links.SelectMany(l => db.TaggedUnder(l.Logical)))
+                    {
+                        if (paths.ToPhysical(file.Path) is { } physical && File.Exists(physical))
+                            SyncTags(db, file, physical, emptyCounts: false);
+                    }
                     _log.Info($"walk of {volume.Mount} done: {seen.Count:N0} files, {gone:N0} gone");
                 }
             }

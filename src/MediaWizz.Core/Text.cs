@@ -236,7 +236,7 @@ public static class Text
         ["kind.Free"] = "Free tag",
         ["shell.tags"] = "Edit tags…",
         ["tags.title"] = "MediaWizz – tags",
-        ["tags.filter"] = "Type to filter, Enter ticks the first match",
+        ["tags.filter"] = "Type to filter, Enter ticks the highlighted match",
         ["tags.selected"] = "{0:N0} items selected",
         ["tags.files"] = "{0:N0} files",
         ["tags.new"] = "new",
@@ -255,6 +255,9 @@ public static class Text
         ["nfo.off"] = "none",
         ["nfo.update"] = "only where an .nfo exists",
         ["nfo.create"] = "create a movie.nfo where there is none",
+        ["tags.outside"] = "Not part of the collection: the tags are kept with the file only.",
+        ["tags.outside.some"] = "{0:N0} of them are not part of the collection: their tags are kept with the file only.",
+        ["tags.nostream"] = "{0}: the tags could not be stored ({1}). Only NTFS drives can hold them.",
         ["held.Offline"] = "offline",
     };
 
@@ -445,7 +448,7 @@ public static class Text
         ["kind.Free"] = "Freies Tag",
         ["shell.tags"] = "Tags bearbeiten…",
         ["tags.title"] = "MediaWizz – Tags",
-        ["tags.filter"] = "Tippen zum Filtern, Enter hakt den ersten Treffer an",
+        ["tags.filter"] = "Tippen zum Filtern, Enter hakt den markierten Treffer an",
         ["tags.selected"] = "{0:N0} Einträge ausgewählt",
         ["tags.files"] = "{0:N0} Dateien",
         ["tags.new"] = "neu",
@@ -464,6 +467,9 @@ public static class Text
         ["nfo.off"] = "keine",
         ["nfo.update"] = "nur, wo es schon eine .nfo gibt",
         ["nfo.create"] = "movie.nfo anlegen, wo noch keine ist",
+        ["tags.outside"] = "Nicht in der Sammlung: Die Tags stehen nur an der Datei selbst.",
+        ["tags.outside.some"] = "{0:N0} davon sind nicht in der Sammlung: Ihre Tags stehen nur an der Datei selbst.",
+        ["tags.nostream"] = "{0}: Die Tags ließen sich nicht speichern ({1}). Das geht nur auf NTFS-Laufwerken.",
         ["held.Offline"] = "nicht erreichbar",
     };
 }

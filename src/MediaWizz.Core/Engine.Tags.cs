@@ -55,20 +55,22 @@ public sealed partial class Engine
             return new PipeResponse(false);
         var (settings, words) = TagRules();
         var files = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var outside = new List<string>();
         foreach (var path in paths)
         {
-            if (LogicalOf(path) is not { } logical)
-                return new PipeResponse(false, Text.Get("check.outside", path));
-            foreach (var (file, tags) in db.TaggedUnder(logical, untagged: true))
+            var known = LogicalOf(path) is { } logical ? db.TaggedUnder(logical, untagged: true) : [];
+            if (known.Count == 0)
+                outside.Add(path);
+            foreach (var (file, tags) in known)
                 files[file.Path] = tags;
         }
         if (files.Count == 0)
-            return new PipeResponse(false, Text.Get("check.nothing", paths.FirstOrDefault() ?? ""));
+            return new PipeResponse(true, TagCounts: [], Outside: outside);
         var counts = files.Values.SelectMany(t => t).GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
             .Select(g => new TagCount(g.Key, words.Find(g.Key)?.Kind, g.Count())).ToList();
         var first = files.Keys.First();
         return new PipeResponse(true, Count: files.Count, TagCounts: counts,
-            Files: [new TaggedFile(first, files[first], AutomaticTags(MatchOf(first, settings, settings.CreateFolderLayout(), out _), words))]);
+            Files: [new TaggedFile(first, files[first], AutomaticTags(MatchOf(first, settings, settings.CreateFolderLayout(), out _), words))], Outside: outside);
     }
 
     /// <summary>Genres that the folder layout finds and the vocabulary does not have yet.</summary>
@@ -90,7 +92,7 @@ public sealed partial class Engine
             return new PipeResponse(false, Text.Get("check.outside", path ?? ""));
         lock (_tagGate)
         {
-            var changes = db.TaggedUnder(logical).Select(f => new TagChange(f.File, f.Tags)).ToList();
+            var changes = db.TaggedUnder(logical).Select(f => new TagChange(f.File, Tag.Sort(f.Tags))).ToList();
             Store(db, changes);
             return new PipeResponse(true, Count: changes.Count);
         }
@@ -110,7 +112,7 @@ public sealed partial class Engine
         var counts = (_db?.CountTags() ?? []).ToDictionary(c => c.Tag, c => c.Files, StringComparer.OrdinalIgnoreCase);
         var list = settings.Tags.Vocabulary.Select(e => new TagCount(e.Name, e.Kind, counts.GetValueOrDefault(e.Name)))
             .Concat(counts.Where(c => words.Find(c.Key) is null).Select(c => new TagCount(c.Key, null, c.Value)))
-            .OrderByDescending(c => c.Files).ThenBy(c => c.Tag, StringComparer.CurrentCultureIgnoreCase).ToList();
+            .OrderBy(c => c.Tag, StringComparer.CurrentCultureIgnoreCase).ToList();
         return new PipeResponse(true, Count: list.Count, TagCounts: list);
     }
 
@@ -162,13 +164,13 @@ public sealed partial class Engine
                     return new PipeResponse(false, Text.Get("check.outside", path));
                 foreach (var (file, tags) in db.TaggedUnder(logical, untagged: true))
                 {
-                    var now = Tag.Distinct(tags.Where(t => !remove.Contains(t, StringComparer.OrdinalIgnoreCase)).Concat(add));
+                    var now = Tag.Sort(tags.Where(t => !remove.Contains(t, StringComparer.OrdinalIgnoreCase)).Concat(add));
                     if (!now.SequenceEqual(tags))
                         changes.Add(new TagChange(file, now));
                 }
             }
             Store(db, changes);
-            return new PipeResponse(true, Count: changes.Count);
+            return new PipeResponse(true, Count: changes.Count, Words: add);
         }
     }
 
@@ -213,7 +215,7 @@ public sealed partial class Engine
             if (problems.Count > 0)
                 return new PipeResponse(false, string.Join("; ", problems));
             var changes = db.FilesWithTag(old)
-                .Select(f => new TagChange(f.File, Tag.Distinct(f.Tags.Select(t => Tag.Same(t, old) ? name : t)))).ToList();
+                .Select(f => new TagChange(f.File, Tag.Sort(f.Tags.Select(t => Tag.Same(t, old) ? name : t)))).ToList();
             Save(settings);
             Store(db, changes);
             return new PipeResponse(true, Count: changes.Count);
@@ -244,7 +246,7 @@ public sealed partial class Engine
                 {
                     var name = file.Path[(file.Path.LastIndexOf('\\') + 1)..];
                     var tags = StreamTags(Path.Combine(physical, name));
-                    if (tags.Count == 0)
+                    if (tags is not { Count: > 0 })
                         tags = list.GetValueOrDefault(name) ?? descript.GetValueOrDefault(name) ?? [];
                     if (tags.Count > 0)
                         found.Add((file, old, tags));
@@ -252,7 +254,7 @@ public sealed partial class Engine
             }
             Learn(found.SelectMany(f => f.Tags));
             var words = TagRules().Words;
-            var changes = found.Select(f => (f.File, f.Old, Now: Tag.Distinct(f.Old.Concat(f.Tags.Select(words.Proper)))))
+            var changes = found.Select(f => (f.File, f.Old, Now: Tag.Sort(f.Old.Concat(f.Tags.Select(words.Proper)))))
                 .Where(f => !f.Now.SequenceEqual(f.Old)).Select(f => new TagChange(f.File, f.Now)).ToList();
             Store(db, changes);
             _log.Info($"tags taken over below {logical}: {changes.Count} files");
@@ -282,7 +284,8 @@ public sealed partial class Engine
         return all;
     }
 
-    private List<string> StreamTags(string physical)
+    /// <summary>Null when the stream cannot be read, which is something else than a file without tags.</summary>
+    private List<string>? StreamTags(string physical)
     {
         try
         {
@@ -290,18 +293,37 @@ public sealed partial class Engine
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            return [];
+            return null;
         }
     }
 
-    /// <summary>A file that is new here may bring its tags along: from the folder file, or in its stream.</summary>
-    private void WelcomeTags(Database db, FileRecord file, string physical, IReadOnlyList<string>? known)
+    /// <summary>
+    /// The stream of the file always wins: when others have changed the tags
+    /// there, or a new file brings some along, everything else follows. A stream
+    /// that is missing only counts when it was removed on purpose
+    /// (<paramref name="emptyCounts"/>); otherwise it was lost and is written again.
+    /// </summary>
+    internal void SyncTags(Database db, FileRecord file, string physical, bool emptyCounts, IReadOnlyList<string>? known = null, bool writeAgain = false)
     {
-        if (db.TagsOf(file.Id).Count > 0)
-            return;
-        var tags = known is { Count: > 0 } ? known : StreamTags(physical);
-        if (tags.Count > 0)
-            db.SetTags(file, Tag.Distinct(tags.Select(TagRules().Words.Proper)));
+        lock (_tagGate)
+        {
+            _tagWork.Wait(TimeSpan.FromSeconds(30)); // our own changes first, or the old stream would win
+            var (settings, words) = TagRules();
+            if (StreamTags(physical) is not { } raw)
+                return;
+            var old = db.TagsOf(file.Id);
+            var now = Tag.Sort(raw.Select(words.Proper));
+            if (now.Count == 0 && !(emptyCounts && settings.Tags.Stream && old.Count > 0))
+                now = Tag.Sort(old.Count > 0 ? old : (known ?? []).Select(words.Proper));
+            var inStream = settings.Tags.Stream ? raw : now;
+            if (!writeAgain && Tag.SameSet(now, old) && Tag.SameSet(now, inStream))
+                return;
+            if (now.Count == 0 && old.Count == 0)
+                return;
+            if (!Tag.SameSet(now, old))
+                _log.Info($"tags from the file: {file.Path} [{string.Join("; ", old)}] -> [{string.Join("; ", now)}]");
+            Store(db, [new TagChange(file, now)]);
+        }
     }
 
     // ---- writing ----------------------------------------------------------
@@ -348,7 +370,7 @@ public sealed partial class Engine
             {
                 (string, bool) Kind(string t) => (t, t == movie.Genre || words.Find(t)?.Kind == TagKind.Genre);
                 var before = Tag.Distinct(movie.Before).Select(Kind).ToList();
-                var now = Tag.Distinct(movie.First.Concat(after[folder])).Select(Kind).ToList();
+                var now = Tag.Sort(movie.First.Concat(after[folder])).Select(Kind).ToList();
                 Attempt(folder, () => WriteNfo(paths, settings, folder, movie.Title, before, now));
             }
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
@@ -402,7 +424,7 @@ public sealed partial class Engine
             var raw = File.ReadAllBytes(file);
             if (NfoFile.IsReadable(raw))
             {
-                if (NfoFile.Update(raw, before, now) is { } changed)
+                if ((NfoFile.Renew(raw, before, now) ?? NfoFile.Update(raw, before, now)) is { } changed && !changed.AsSpan().SequenceEqual(raw))
                     FolderFile.Replace(file, changed, hidden: (File.GetAttributes(file) & FileAttributes.Hidden) != 0);
                 return;
             }

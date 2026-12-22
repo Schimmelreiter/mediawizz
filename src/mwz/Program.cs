@@ -118,7 +118,16 @@ internal static class Program
     private static async Task<int> ShowTags(string? path)
     {
         if (path is not null)
-            return await List(new PipeRequest("tags.show", Path: Path.GetFullPath(path)));
+        {
+            path = Path.GetFullPath(path);
+            var edit = await Pipe.AskAsync(new PipeRequest("tags.edit", Paths: [path]), TimeSpan.FromSeconds(30));
+            if (edit is not { Ok: true, Outside.Count: > 0 })
+                return await List(new PipeRequest("tags.show", Path: path));
+            var found = (await TagClient.OutsideAsync([path])).Where(f => f.Tags.Count > 0).ToList();
+            foreach (var (file, tags) in found)
+                Console.WriteLine($"{file}  [{string.Join("; ", tags)}]");
+            return found.Count > 0 ? 0 : Print(Text.Get("tags.none"));
+        }
         var response = await Pipe.AskAsync(new PipeRequest("tags.list"), TimeSpan.FromSeconds(30));
         if (response?.TagCounts is not { } list)
             return Fail(Text.Get("cli.noservice"));
@@ -133,8 +142,11 @@ internal static class Program
         if (words.Count < 2)
             return Fail(Text.Get("cli.usage"));
         var tags = words.Skip(1).SelectMany(Tag.Split).ToList();
-        return await Tags(new PipeRequest("tags.change", Paths: [Path.GetFullPath(words[0])],
-            Add: command == "tag" ? tags : null, Remove: command == "untag" ? tags : null, New: words.Count < args.Length - 1));
+        var (files, error) = await TagClient.ChangeAsync([Path.GetFullPath(words[0])],
+            command == "tag" ? tags : [], command == "untag" ? tags : [], words.Count < args.Length - 1);
+        if (files > 0 || error is null)
+            Print(Text.Get("tags.changed", files));
+        return error is null ? 0 : Fail(error);
     }
 
     private static async Task<int> Tags(PipeRequest request)
@@ -164,7 +176,7 @@ internal static class Program
     ];
 
     private static IEnumerable<string> ShellPlaces() =>
-        new Settings().Extensions.Select(e => $@"SOFTWARE\Classes\SystemFileAssociations\{e}\shell")
+        TagClient.VideoExtensions.Select(e => $@"SOFTWARE\Classes\SystemFileAssociations\{e}\shell")
             .Append(@"SOFTWARE\Classes\Directory\shell");
 
     /// <summary>The entries of MediaWizz in the Explorer menu of media files and folders.</summary>

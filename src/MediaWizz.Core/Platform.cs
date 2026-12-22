@@ -19,8 +19,10 @@ public enum ChangeKind
 /// <summary>
 /// One entry of a volume's change journal, already folded per file. The path is
 /// null for a deletion whose folder is gone too; the file ID identifies the file.
+/// <paramref name="Streams"/>: a named stream was written or removed, perhaps the tags.
 /// </summary>
-public sealed record Change(ChangeKind Kind, string? PhysicalPath, string? OldPhysicalPath, long FileReference, bool IsDirectory);
+public sealed record Change(ChangeKind Kind, string? PhysicalPath, string? OldPhysicalPath, long FileReference, bool IsDirectory,
+    bool Streams = false);
 
 /// <summary>
 /// What the journal reported since the stored position. <paramref name="Lost"/>

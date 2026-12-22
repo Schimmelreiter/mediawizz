@@ -16,6 +16,7 @@ internal sealed class ProblemsForm : Form
     public ProblemsForm()
     {
         Text = MediaWizz.Text.Get("problems.title");
+        Icon = AppIcon.Window;
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(1100, 600);
         Font = SystemFonts.MessageBoxFont ?? Font;

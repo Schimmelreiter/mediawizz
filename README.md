@@ -1,4 +1,4 @@
-# MediaWizz
+# <img src="assets/mediawizz.png" width="40" alt=""> MediaWizz
 
 *[Deutsche Fassung](README.de.md)*
 
@@ -121,9 +121,9 @@ tags:
   nfo: create       # off, update (existing files only), create
 ```
 
-The media files themselves are never changed, and their dates stay. Tags also stand in the results file of the folder and come back from there. For Kodi and Plex they go to the `.nfo` of a movie, genres as `<genre>`, all others with their parents as `<tag>`; entries from elsewhere stay. A movie without an `.nfo` gets a small `movie.nfo` when it is tagged. Kodi and Plex then no longer look it up online; if you want that, choose `update`.
+The media files themselves are never changed, and their dates stay. Tags also stand in the results file of the folder and come back from there. The stream at the file always wins: if another program changes the tags there, or a file joins the collection that already has tags, database, `descript.ion` and `.nfo` follow. Video files outside the collection can be tagged as well; their tags are kept in the stream only. For Kodi and Plex they go to the `.nfo` of a movie, genres as `<genre>`, all others with their parents as `<tag>`; entries from elsewhere stay. A movie without an `.nfo` gets a small `movie.nfo` when it is tagged. Kodi and Plex then no longer look it up online; if you want that, choose `update`.
 
-The window opens from the Explorer menu (**Edit tags…**) for one or many files and folders. Typing filters the vocabulary, Enter ticks the first match; a new word has to be added on purpose. The vocabulary itself is on the page **Tags** of the settings.
+The window opens from the Explorer menu (**Edit tags…**) for one or many files and folders. Typing filters the vocabulary, Enter ticks the highlighted match; a new word has to be added on purpose. The vocabulary itself is on the page **Tags** of the settings.
 
 ### Home Assistant
 

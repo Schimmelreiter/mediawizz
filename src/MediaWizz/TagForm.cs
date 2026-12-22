@@ -1,11 +1,12 @@
 using System.Runtime.Versioning;
+using MediaWizz.Windows;
 using Word = MediaWizz.Tag; // every control has a Tag of its own
 
 namespace MediaWizz.App;
 
 /// <summary>
 /// Tags of the selected files. Type to filter the vocabulary, Enter ticks the
-/// first match. A filled box means that only some of the files have the tag.
+/// highlighted match. A filled box means that only some of the files have the tag.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class TagForm : Form
@@ -15,7 +16,7 @@ internal sealed class TagForm : Form
     private readonly Dictionary<string, CheckState> _now = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _fresh = new(StringComparer.OrdinalIgnoreCase);
     private List<TagEntry> _vocabulary = [];
-    private Dictionary<string, long> _used = new(StringComparer.OrdinalIgnoreCase);
+    private bool _filtering;
     private bool _filling;
 
     private readonly Label _files = new() { AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(3, 3, 3, 8) };
@@ -36,6 +37,7 @@ internal sealed class TagForm : Form
     {
         _paths = paths;
         Text = MediaWizz.Text.Get("tags.title");
+        Icon = AppIcon.Window;
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(480, 460);
         Size = new Size(620, 680);
@@ -83,31 +85,31 @@ internal sealed class TagForm : Form
     private async Task LoadAsync()
     {
         _files.Text = _paths.Count == 1 ? _paths[0] : MediaWizz.Text.Get("tags.selected", _paths.Count);
-        var edit = await Pipe.AskAsync(new PipeRequest("tags.edit", Paths: _paths), TimeSpan.FromSeconds(60));
+        var (edit, error) = await TagClient.SelectAsync(_paths);
         var settings = await Pipe.AskAsync(new PipeRequest("settings.get"), TimeSpan.FromSeconds(15));
-        var used = await Pipe.AskAsync(new PipeRequest("tags.list"), TimeSpan.FromSeconds(30));
-        if (edit is not { Ok: true, TagCounts: { } counts } || settings?.Settings is null)
+        if (edit is null || settings?.Settings is null)
         {
-            _message.Text = edit?.Error ?? MediaWizz.Text.Get("cli.noservice");
+            _message.Text = error ?? MediaWizz.Text.Get("cli.noservice");
             _filter.Enabled = _list.Enabled = false;
             return;
         }
         _vocabulary = settings.Settings.Tags.Vocabulary;
-        _used = (used?.TagCounts ?? []).ToDictionary(t => t.Tag, t => t.Files, StringComparer.OrdinalIgnoreCase);
-        if (_paths.Count > 1 || edit.Count > 1)
-            _files.Text += "  –  " + MediaWizz.Text.Get("tags.files", edit.Count);
-        var automatic = edit.Files?.FirstOrDefault()?.Automatic ?? [];
+        if (_paths.Count > 1 || edit.Files > 1)
+            _files.Text += "  –  " + MediaWizz.Text.Get("tags.files", edit.Files);
+        if (edit.Outside > 0)
+            _files.Text += Environment.NewLine + (edit.Outside == edit.Files ? MediaWizz.Text.Get("tags.outside") : MediaWizz.Text.Get("tags.outside.some", edit.Outside));
+        var automatic = edit.Automatic;
         _automatic.Text = automatic.Count > 0 ? MediaWizz.Text.Get("tags.automatic", string.Join(", ", automatic)) : "";
         _automatic.Visible = automatic.Count > 0;
-        foreach (var t in counts)
-            _before[t.Tag] = _now[t.Tag] = t.Files == edit.Count ? CheckState.Checked : CheckState.Indeterminate;
+        foreach (var (tag, files) in edit.Tags)
+            _before[tag] = _now[tag] = files == edit.Files ? CheckState.Checked : CheckState.Indeterminate;
         _save.Enabled = true;
         ShowList();
         ShowChosen();
         _filter.Focus();
     }
 
-    /// <summary>Everything that can be ticked: those of the files first, then the most used.</summary>
+    /// <summary>Everything that can be ticked, alphabetically. While filtering, Enter stands on the best match.</summary>
     private void ShowList()
     {
         var word = Word.Clean(_filter.Text);
@@ -129,16 +131,16 @@ internal sealed class TagForm : Form
                 more.Add("= " + string.Join(", ", e.Synonyms));
             return more.Count > 0 ? $"{tag}   ({string.Join("; ", more)})" : tag;
         }
-        var tags = Word.Distinct(_before.Keys.Concat(_fresh).Concat(entries.Keys)).Where(Fits)
-            .OrderByDescending(t => word.Length > 0 && t.StartsWith(word, StringComparison.CurrentCultureIgnoreCase))
-            .ThenByDescending(t => word.Length == 0 && (_before.ContainsKey(t) || _fresh.Contains(t)))
-            .ThenByDescending(t => _used.GetValueOrDefault(t))
-            .ThenBy(t => t, StringComparer.CurrentCultureIgnoreCase);
+        var tags = Word.Sort(_before.Keys.Concat(_fresh).Concat(entries.Keys).Where(Fits));
+        var best = word.Length == 0 ? -1 : Math.Max(0, tags.FindIndex(t => t.StartsWith(word, StringComparison.CurrentCultureIgnoreCase)));
         _filling = true;
         _list.BeginUpdate();
         _list.Items.Clear();
         foreach (var tag in tags)
             _list.Items.Add(new Row(tag, Describe(tag)), _now.GetValueOrDefault(tag));
+        _filtering = best >= 0 && best < _list.Items.Count;
+        if (_filtering)
+            _list.SelectedIndex = best;
         _list.EndUpdate();
         _filling = false;
         _add.Visible = word.Length > 0 && new Vocabulary(_vocabulary).Find(word) is null && !_fresh.Contains(word) && !_before.ContainsKey(word);
@@ -147,7 +149,7 @@ internal sealed class TagForm : Form
 
     private void ShowChosen()
     {
-        var on = _now.Where(t => t.Value != CheckState.Unchecked).Select(t => t.Value == CheckState.Checked ? t.Key : $"({t.Key})").ToList();
+        var on = _now.Where(t => t.Value != CheckState.Unchecked).OrderBy(t => t.Key, StringComparer.CurrentCultureIgnoreCase).Select(t => t.Value == CheckState.Checked ? t.Key : $"({t.Key})").ToList();
         _chosen.Text = MediaWizz.Text.Get("tags.chosen", on.Count > 0 ? string.Join(", ", on) : "–");
     }
 
@@ -156,7 +158,7 @@ internal sealed class TagForm : Form
         if (e.KeyCode == Keys.Down && _list.Items.Count > 0)
         {
             _list.Focus();
-            _list.SelectedIndex = 0;
+            _list.SelectedIndex = Math.Max(0, _list.SelectedIndex);
             e.SuppressKeyPress = true;
         }
         else if (e is { KeyCode: Keys.Enter, Control: false })
@@ -170,7 +172,7 @@ internal sealed class TagForm : Form
                 _add.Focus();
                 return;
             }
-            var tag = ((Row)_list.Items[0]).Tag;
+            var tag = ((Row)_list.Items[_filtering ? _list.SelectedIndex : 0]).Tag;
             _now[tag] = _now.GetValueOrDefault(tag) == CheckState.Checked ? CheckState.Unchecked : CheckState.Checked;
             _filter.Clear();
             ShowList();
@@ -198,10 +200,10 @@ internal sealed class TagForm : Form
         if (add.Count + remove.Count > 0)
         {
             _save.Enabled = false;
-            var response = await Pipe.AskAsync(new PipeRequest("tags.change", Paths: _paths, Add: add, Remove: remove, New: add.Any(_fresh.Contains)), TimeSpan.FromMinutes(5));
-            if (response is not { Ok: true })
+            var (_, error) = await TagClient.ChangeAsync(_paths, add, remove, add.Any(_fresh.Contains));
+            if (error is not null)
             {
-                _message.Text = response?.Error ?? MediaWizz.Text.Get("cli.noservice");
+                _message.Text = error;
                 _save.Enabled = true;
                 return;
             }

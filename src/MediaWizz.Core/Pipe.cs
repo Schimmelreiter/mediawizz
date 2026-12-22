@@ -35,7 +35,8 @@ public sealed record ServiceStatus(
 
 public sealed record PipeResponse(bool Ok, string? Error = null, ServiceStatus? Status = null, Settings? Settings = null,
     int Count = 0, IReadOnlyList<Problem>? Problems = null,
-    IReadOnlyList<TaggedFile>? Files = null, IReadOnlyList<TagCount>? TagCounts = null);
+    IReadOnlyList<TaggedFile>? Files = null, IReadOnlyList<TagCount>? TagCounts = null,
+    IReadOnlyList<string>? Outside = null, IReadOnlyList<string>? Words = null);
 
 /// <summary>
 /// One JSON line in, one JSON line out, over the named pipe "MediaWizz".

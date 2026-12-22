@@ -132,7 +132,7 @@ internal sealed class TrayContext : ApplicationContext
         _settingsForm.Show();
     }
 
-    /// <summary>A small round icon: green working, grey idle, amber paused, red service missing.</summary>
+    /// <summary>The program icon with a dot: green working, grey idle, amber paused, red service missing.</summary>
     private void SetIcon(string state)
     {
         if (_iconState == state)
@@ -140,21 +140,24 @@ internal sealed class TrayContext : ApplicationContext
         _iconState = state;
         var colour = state switch
         {
-            "running" => Color.FromArgb(46, 160, 67),
-            "paused" => Color.FromArgb(219, 154, 4),
-            "offline" => Color.FromArgb(207, 34, 46),
-            _ => Color.FromArgb(110, 119, 129),
+            "running" => Color.FromArgb(46, 190, 80),
+            "paused" => Color.FromArgb(240, 170, 10),
+            "offline" => Color.FromArgb(225, 45, 55),
+            _ => Color.FromArgb(150, 158, 168),
         };
-        using var bitmap = new Bitmap(32, 32);
+        var size = SystemInformation.SmallIconSize;
+        using var bitmap = new Bitmap(size.Width, size.Height);
+        using (var icon = AppIcon.Get(size))
         using (var g = Graphics.FromImage(bitmap))
         {
+            g.DrawIcon(icon, new Rectangle(Point.Empty, size));
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            var d = size.Width * 0.46f;
+            var dot = new RectangleF(size.Width - d - 0.5f, size.Height - d - 0.5f, d, d);
+            using var edge = new SolidBrush(Color.FromArgb(25, 30, 60));
             using var fill = new SolidBrush(colour);
-            g.FillEllipse(fill, 1, 1, 30, 30);
-            using var font = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
-            TextRenderer.DrawText(g, "M", font, new Rectangle(0, 0, 32, 32), Color.White,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            g.FillEllipse(edge, dot);
+            g.FillEllipse(fill, RectangleF.Inflate(dot, -size.Width / 16f, -size.Width / 16f));
         }
         var handle = bitmap.GetHicon();
         var old = _icon.Icon;

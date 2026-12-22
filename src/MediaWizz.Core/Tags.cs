@@ -57,6 +57,7 @@ public sealed class TagSettings
             e.Synonyms = Tag.Distinct((e.Synonyms ?? []).Select(Tag.Clean).Where(s => !Tag.Same(s, e.Name)));
         }
         Vocabulary.RemoveAll(e => e.Name.Length == 0);
+        Vocabulary = Vocabulary.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         foreach (var e in Vocabulary)
         {
             foreach (var word in e.Synonyms.Prepend(e.Name))
@@ -116,6 +117,12 @@ public static class Tag
 
     public static List<string> Distinct(IEnumerable<string> tags) =>
         tags.Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Alphabetical and without duplicates, the order they have everywhere.</summary>
+    public static List<string> Sort(IEnumerable<string> tags) => Distinct(tags).Order(StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    public static bool SameSet(IReadOnlyCollection<string> a, IReadOnlyCollection<string> b) =>
+        a.Count == b.Count && a.All(t => b.Contains(t, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Tags from a text that separates them with commas, semicolons or lines.</summary>
     public static List<string> Split(string? text) =>

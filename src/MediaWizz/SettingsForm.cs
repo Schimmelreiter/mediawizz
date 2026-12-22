@@ -70,6 +70,7 @@ internal sealed class SettingsForm : Form
     public SettingsForm()
     {
         Text = MediaWizz.Text.Get("settings.title");
+        Icon = AppIcon.Window;
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(760, 560);
         Size = new Size(900, 640);

@@ -28,6 +28,10 @@ internal static class Native
     public const uint USN_REASON_DATA_OVERWRITE = 0x00000001;
     public const uint USN_REASON_DATA_EXTEND = 0x00000002;
     public const uint USN_REASON_DATA_TRUNCATION = 0x00000004;
+    public const uint USN_REASON_NAMED_DATA_OVERWRITE = 0x00000010;
+    public const uint USN_REASON_NAMED_DATA_EXTEND = 0x00000020;
+    public const uint USN_REASON_NAMED_DATA_TRUNCATION = 0x00000040;
+    public const uint USN_REASON_STREAM_CHANGE = 0x00200000;
     public const uint USN_REASON_FILE_CREATE = 0x00000100;
     public const uint USN_REASON_FILE_DELETE = 0x00000200;
     public const uint USN_REASON_RENAME_OLD_NAME = 0x00001000;

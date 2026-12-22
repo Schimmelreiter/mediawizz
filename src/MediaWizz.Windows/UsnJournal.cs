@@ -18,6 +18,10 @@ internal static class UsnJournal
     private const uint DataReasons = USN_REASON_DATA_OVERWRITE | USN_REASON_DATA_EXTEND
                                      | USN_REASON_DATA_TRUNCATION | USN_REASON_BASIC_INFO_CHANGE;
 
+    /// <summary>A named stream was added, written or removed. Tags live in one.</summary>
+    private const uint StreamReasons = USN_REASON_NAMED_DATA_OVERWRITE | USN_REASON_NAMED_DATA_EXTEND
+                                       | USN_REASON_NAMED_DATA_TRUNCATION | USN_REASON_STREAM_CHANGE;
+
     public static JournalBatch Read(VolumeInfo volume, long? journalId, long? nextUsn)
     {
         using var handle = CreateFileW(volume.Guid.TrimEnd('\\'), GENERIC_READ, FILE_SHARE_ALL, IntPtr.Zero,
@@ -170,6 +174,7 @@ internal static class UsnJournal
 
         var created = (reasons & USN_REASON_FILE_CREATE) != 0;
         var deleted = (reasons & USN_REASON_FILE_DELETE) != 0;
+        var streams = (reasons & StreamReasons) != 0;
         if (created && deleted)
             return; // a temporary file
 
@@ -180,11 +185,11 @@ internal static class UsnJournal
         else if (path is null)
             return; // deleted later; that entry follows
         else if ((reasons & USN_REASON_RENAME_NEW_NAME) != 0 && !created)
-            changes.Add(new Change(ChangeKind.Renamed, path, oldPath, r.File, r.Directory));
+            changes.Add(new Change(ChangeKind.Renamed, path, oldPath, r.File, r.Directory, streams));
         else if (created)
             changes.Add(new Change(ChangeKind.Created, path, null, r.File, r.Directory));
-        else if ((reasons & (DataReasons | USN_REASON_HARD_LINK_CHANGE)) != 0)
-            changes.Add(new Change(ChangeKind.Modified, path, null, r.File, r.Directory));
+        else if ((reasons & (DataReasons | StreamReasons | USN_REASON_HARD_LINK_CHANGE)) != 0)
+            changes.Add(new Change(ChangeKind.Modified, path, null, r.File, r.Directory, streams));
     }
 
     /// <summary>Folder paths by file ID, looked up through the volume.</summary>

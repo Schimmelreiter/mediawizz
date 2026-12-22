@@ -38,7 +38,7 @@ public class TagRuleTests
         Assert.Equal(1, Problems(new TagEntry { Name = "A", Parent = "Nowhere" }));
         Assert.Equal(2, Problems(new() { Name = "A", Parent = "B" }, new() { Name = "B", Parent = "A" }));
         var copy = Settings.Parse(new Settings { Tags = new() { Vocabulary = [.. Words], Nfo = NfoMode.Create } }.ToYaml());
-        Assert.Equal((TagKind.Term, "Forest"), (copy.Tags.Vocabulary[1].Kind, copy.Tags.Vocabulary[1].Parent));
+        Assert.Equal((TagKind.Term, "Forest"), (copy.Tags.Vocabulary[0].Kind, copy.Tags.Vocabulary[0].Parent));
         Assert.Equal(NfoMode.Create, copy.Tags.Nfo);
     }
 
@@ -146,7 +146,7 @@ public sealed class TagEngineTests : IDisposable
         Assert.Equal(2, Change(Root, ["sea"]).Count);
         Assert.Equal(0, Change(Root, ["Sea"]).Count);
         Assert.Equal(1, Change(one, ["Night, Train"], fresh: true).Count);
-        Assert.Equal(["Sea", "Night Train"], Shown(one).Tags);
+        Assert.Equal(["Night Train", "Sea"], Shown(one).Tags);
         Assert.Equal(["Drama"], Shown(one).Automatic);
 
         Assert.Equal(1, _engine.RenameTag("night train", "Trains").Count);
@@ -156,7 +156,7 @@ public sealed class TagEngineTests : IDisposable
         Assert.False(_engine.RenameTag("Nowhere", "Sea").Ok);
         Assert.Equal(1, Change(two, remove: ["night train"]).Count);
         Assert.Single(_engine.Handle(new PipeRequest("tags.find", Path: "trains")).Files!);
-        Assert.Equal(("Sea", 1L), (_engine.Handle(new PipeRequest("tags.list")).TagCounts![0].Tag, _engine.Handle(new PipeRequest("tags.list")).TagCounts![0].Files));
+        Assert.Equal([("Drama", 0L), ("Sea", 1L)], _engine.Handle(new PipeRequest("tags.list")).TagCounts!.Select(t => (t.Tag, t.Files)));
 
         // A rename keeps the tags, and they are in the folder file.
         _db.Rename(one, one.Replace("one.avi", "uno.avi"), folder: false);
@@ -167,5 +167,41 @@ public sealed class TagEngineTests : IDisposable
         Assert.Contains("  tags: [\"Sea\"]\n", yaml);
         Assert.Equal(["Sea"], FolderFile.Parse(yaml)["two.avi"].Tags);
         _engine.FinishTags();
+    }
+
+    [Fact]
+    public void The_stream_wins()
+    {
+        var paths = new LibraryPaths([]);
+        paths.Add(Root, Root);
+        _engine.AttachPaths(paths);
+        const string path = Root + @"\Drama\One\one.avi", stream = path + ":xdg.tags";
+        _db.RecordSeen(path, _volume, 1, 5, 5);
+        var file = _db.Find(path)!;
+        void Sync(bool emptyCounts, params string[] known) => _engine.SyncTags(_db, file, path, emptyCounts, known);
+
+        Sync(false, "Zebra", "Tear-jerkers"); // nothing at the file: what the folder file remembers
+        Assert.Equal(["Drama", "Zebra"], _db.TagsOf(file.Id));
+        _streams.Streams[stream] = "Sea,Elsewhere";
+        Sync(false, "Zebra");
+        Assert.Equal(["Elsewhere", "Sea"], _db.TagsOf(file.Id));
+        _streams.Streams.Remove(stream);
+        Sync(false); // lost on the way
+        Assert.Equal(["Elsewhere", "Sea"], _db.TagsOf(file.Id));
+        Sync(true); // removed on purpose
+        Assert.Empty(_db.TagsOf(file.Id));
+
+        var edit = _engine.Handle(new PipeRequest("tags.edit", Paths: [path, @"C:\Other\x.avi"]));
+        Assert.Equal((1, @"C:\Other\x.avi"), (edit.Count, Assert.Single(edit.Outside!)));
+        Assert.Equal(["Drama"], _engine.Handle(new PipeRequest("tags.change", Paths: [], Add: ["tear-jerkers"])).Words);
+    }
+
+    [Fact]
+    public void Our_own_nfo_is_kept_in_order()
+    {
+        var raw = NfoFile.Create("One", 1999, [("Sea", false), ("Drama", true)]);
+        var text = Encoding.UTF8.GetString(NfoFile.Renew(raw, [("Sea", false)], [("Drama", true), ("Comedy", true), ("Air", false)])!);
+        Assert.Contains("<year>1999</year>\r\n  <genre>Comedy</genre>\r\n  <genre>Drama</genre>\r\n  <tag>Air</tag>\r\n</movie>", text);
+        Assert.Null(NfoFile.Renew("<movie><title>A</title><plot>B</plot></movie>"u8.ToArray(), [], [("Sea", false)]));
     }
 }

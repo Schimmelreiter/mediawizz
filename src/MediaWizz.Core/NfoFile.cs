@@ -93,6 +93,24 @@ public static class NfoFile
         return output.ToArray();
     }
 
+    /// <summary>
+    /// A file with nothing but what <see cref="Create"/> writes, made anew: tags in
+    /// alphabetical order, those from elsewhere included. Null when there is more in it.
+    /// </summary>
+    public static byte[]? Renew(byte[] raw, IReadOnlyCollection<(string Name, bool Genre)> before, IReadOnlyCollection<(string Name, bool Genre)> now)
+    {
+        if (Load(raw)?.DocumentElement is not { Name: "movie" } root
+            || root.ChildNodes.Cast<XmlNode>().Any(n => n is not (XmlWhitespace or XmlSignificantWhitespace) && n.Name is not ("title" or "year" or "genre" or "tag")))
+            return null;
+        string? Of(string name) => root.ChildNodes.OfType<XmlElement>().FirstOrDefault(e => e.Name == name)?.InnerText.Trim();
+        if (Of("title") is not { Length: > 0 } title)
+            return null;
+        var tags = root.ChildNodes.OfType<XmlElement>().Where(e => e.Name is "genre" or "tag").Select(e => (Name: e.InnerText.Trim(), Genre: e.Name == "genre"))
+            .Where(t => !before.Any(b => b.Genre == t.Genre && Tag.Same(b.Name, t.Name))).Concat(now)
+            .DistinctBy(t => (t.Name.ToUpperInvariant(), t.Genre)).OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return Create(title, int.TryParse(Of("year"), out var year) ? year : null, tags);
+    }
+
     public static byte[] Create(string title, int? year, IReadOnlyCollection<(string Name, bool Genre)> tags)
     {
         var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true, NewLineChars = "\r\n" };

@@ -1,4 +1,4 @@
-# MediaWizz
+# <img src="assets/mediawizz.png" width="40" alt=""> MediaWizz
 
 *[English version](README.md)*
 
@@ -121,9 +121,9 @@ tags:
   nfo: create       # off, update (nur vorhandene Dateien), create
 ```
 
-Die Mediendateien selbst werden nie verändert, ihre Zeitstempel bleiben. Die Tags stehen auch in der Ergebnisdatei des Ordners und kommen von dort zurück. Für Kodi und Plex landen sie in der `.nfo` eines Films, Genres als `<genre>`, alle anderen samt übergeordneten als `<tag>`; fremde Einträge bleiben stehen. Ein Film ohne `.nfo` bekommt beim Taggen eine kleine `movie.nfo`. Kodi und Plex suchen ihn dann nicht mehr online; wer das möchte, wählt `update`.
+Die Mediendateien selbst werden nie verändert, ihre Zeitstempel bleiben. Die Tags stehen auch in der Ergebnisdatei des Ordners und kommen von dort zurück. Der Stream an der Datei hat immer Vorrang: Ändert ein anderes Programm dort die Tags, oder kommt eine Datei in die Sammlung, die schon Tags hat, ziehen Datenbank, `descript.ion` und `.nfo` nach. Auch Videos außerhalb der Sammlung lassen sich taggen; ihre Tags stehen dann nur im Stream. Für Kodi und Plex landen sie in der `.nfo` eines Films, Genres als `<genre>`, alle anderen samt übergeordneten als `<tag>`; fremde Einträge bleiben stehen. Ein Film ohne `.nfo` bekommt beim Taggen eine kleine `movie.nfo`. Kodi und Plex suchen ihn dann nicht mehr online; wer das möchte, wählt `update`.
 
-Das Fenster öffnet sich über das Explorer-Menü (**Tags bearbeiten…**), für eine oder viele Dateien und Ordner. Tippen filtert den Wortschatz, Enter hakt den ersten Treffer an; ein neues Wort muss man ausdrücklich aufnehmen. Der Wortschatz selbst steht in den Einstellungen auf der Seite **Tags**.
+Das Fenster öffnet sich über das Explorer-Menü (**Tags bearbeiten…**), für eine oder viele Dateien und Ordner. Tippen filtert den Wortschatz, Enter hakt den markierten Treffer an; ein neues Wort muss man ausdrücklich aufnehmen. Der Wortschatz selbst steht in den Einstellungen auf der Seite **Tags**.
 
 ### Home Assistant
 

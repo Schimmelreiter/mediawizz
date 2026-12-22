@@ -4,6 +4,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>MediaWizz.Cli</RootNamespace>
     <AssemblyName>mwz</AssemblyName>
+    <ApplicationIcon>..\..\assets\mediawizz.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\MediaWizz.Windows\MediaWizz.Windows.csproj" />
