@@ -265,7 +265,7 @@ public sealed class HomeMessages
         ["text"] = Text.Get("notice.done", files, problems),
     };
 
-    /// <summary>A folder has new results; "folder" is relative to the watched folder "root".</summary>
+    /// <summary>A folder has new results, is new, was renamed or is gone; "folder" is relative to the watched folder "root".</summary>
     public static JsonObject FolderOf(string root, string folder) => new()
     {
         ["root"] = root,

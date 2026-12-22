@@ -341,6 +341,9 @@ public sealed partial class Engine
                     break;
                 if (oldLogical is null || logical is null || db.Rename(oldLogical, logical, folder: true) == 0)
                     NeedsWalk(volumeGuid); // came in, went out, or several folders were renamed at once
+                // The results file travels with its folder, so nothing is written and nothing else tells.
+                foreach (var place in new[] { oldLogical, logical }.OfType<string>().Where(p => !paths.IsExcluded(p)))
+                    TellFolder(place);
                 break;
 
             case ChangeKind.Renamed or ChangeKind.Created or ChangeKind.Modified when !change.IsDirectory:

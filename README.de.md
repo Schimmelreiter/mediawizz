@@ -160,7 +160,7 @@ Topics, mit dem klein geschriebenen Rechnernamen als `<pc>`:
 | `mediawizz/<pc>/state` | alle Zahlen (retained) |
 | `mediawizz/<pc>/available` | `online` oder `offline` (retained) |
 | `mediawizz/<pc>/event` | `problem` mit Pfad, Art und Einzelheiten; `finished` nach einer von Hand verlangten Prüfung |
-| `mediawizz/<pc>/folder` | ein Ordner, dessen Ergebnisdatei gerade geschrieben wurde, relativ zum überwachten Ordner |
+| `mediawizz/<pc>/folder` | ein Ordner mit neuen Ergebnissen, auch ein neuer, umbenannter oder verschwundener; relativ zum überwachten Ordner |
 | `mediawizz/<pc>/command` | `pause`, `resume` oder `{"command": "check", "path": "Drama/Ein Film", "id": "1"}` |
 | `mediawizz/<pc>/result` | Antwort auf einen Befehl, mit dessen `id` |
 

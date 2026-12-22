@@ -160,7 +160,7 @@ Topics, with the computer's name in lower case as `<pc>`:
 | `mediawizz/<pc>/state` | all numbers (retained) |
 | `mediawizz/<pc>/available` | `online` or `offline` (retained) |
 | `mediawizz/<pc>/event` | `problem` with path, kind and detail; `finished` after a check asked for by hand |
-| `mediawizz/<pc>/folder` | a folder whose results file has just been written, relative to its watched folder |
+| `mediawizz/<pc>/folder` | a folder with new results, also one that is new, was renamed or is gone; relative to its watched folder |
 | `mediawizz/<pc>/command` | `pause`, `resume` or `{"command": "check", "path": "Drama/Some movie", "id": "1"}` |
 | `mediawizz/<pc>/result` | answer to a command, with its `id` |
 

@@ -244,7 +244,10 @@ public sealed partial class Engine
                     // Unmark first: a change during the write marks the folder again.
                     db.FolderWritten(folder);
                     if (physical is null || !Directory.Exists(physical))
+                    {
+                        TellFolder(folder); // gone: whoever keeps a list of the collection wants to know
                         continue;
+                    }
                     if (name.Length > 0)
                     {
                         FolderFile.Save(Path.Combine(physical, name), db.ReportsIn(folder));
