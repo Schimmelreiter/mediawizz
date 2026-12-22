@@ -34,6 +34,7 @@ public sealed partial class Engine
     private readonly HashSet<string> _walking = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _volumeIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _lastWalk = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PauseReason> _lastReason = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _lastJournal = DateTime.MinValue;
     private DateTime _lastRoots = DateTime.MinValue;
     private bool _rootsChanged = true;
@@ -133,15 +134,14 @@ public sealed partial class Engine
             _volumes.ToDictionary(v => v.Guid,
                 v => new VolumeLoad(v.Online, v.Online ? _platform.ReadBytesPerSecond(v) : 0, _meter.TakeRate(v.Guid, now)),
                 StringComparer.OrdinalIgnoreCase));
-        IReadOnlyList<VolumeDecision> before;
         lock (_gate)
-        {
-            before = _decisions;
             _decisions = _governor.Decide(sample);
-        }
         foreach (var d in _decisions)
         {
-            if (before.FirstOrDefault(b => b.Volume == d.Volume)?.Reason != d.Reason)
+            var logged = _lastReason.GetValueOrDefault(d.Volume, PauseReason.Listening);
+            if (d.Reason == PauseReason.Listening || d.Reason == logged)
+                continue;
+            _lastReason[d.Volume] = d.Reason;
                 _log.Info($"{_volumes.FirstOrDefault(v => v.Guid == d.Volume)?.Label}: {(d.MayWork ? Text.Get("state.ready") : LoadGovernor.Describe(d))}");
         }
 
@@ -525,7 +525,7 @@ public sealed partial class Engine
             var volumes = _volumes.Select(v =>
             {
                 var d = _decisions.FirstOrDefault(x => x.Volume == v.Guid) ?? new VolumeDecision(v.Guid, PauseReason.Offline, 0);
-                var text = !d.MayWork ? LoadGovernor.Describe(d)
+                var text = !d.MayWork && d.Reason != PauseReason.Listening ? LoadGovernor.Describe(d)
                     : Text.Get(_walking.Contains(v.Guid) ? "state.walking"
                         : _measuring.ContainsKey(v.Guid) ? "state.measuring" : "state.ready");
                 return new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text);

@@ -105,6 +105,10 @@ public static class Pipe
                         }
                         await WriteLineAsync(pipe, JsonSerializer.Serialize(response, Json), cts.Token);
                     }
+                    catch (IOException)
+                    {
+                        // The other side has gone, e.g. it did not wait for the answer.
+                    }
                     catch (Exception e) when (e is not OperationCanceledException)
                     {
                         log(e);

@@ -8,6 +8,9 @@ public enum PauseReason
     Cpu,
     ForeignReads,
     Offline,
+
+    /// <summary>Holding still for a moment to see whether others are reading.</summary>
+    Listening,
 }
 
 /// <summary>One measurement of the machine, taken every few seconds.</summary>
@@ -33,13 +36,22 @@ public sealed record VolumeDecision(string Volume, PauseReason Reason, double Va
 /// alone while other programs (receivers over SMB, players, copies) read from it,
 /// all work stops while the processor is busy or during quiet hours, and work
 /// only resumes after things have stayed calm for a while.
+///
+/// While MediaWizz reads, the volume's counter also holds what Windows reads
+/// ahead for it, so the difference says little about others. When it looks
+/// suspicious, and otherwise at regular intervals, MediaWizz therefore stops
+/// for a moment and listens: what is read then comes from somebody else.
 /// </summary>
 public sealed class LoadGovernor
 {
     private readonly Dictionary<string, DateTime> _volumeCalmSince = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, bool> _volumeBusy = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _lastClean = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _listening = new(StringComparer.OrdinalIgnoreCase);
     private DateTime? _cpuCalmSince;
     private bool _cpuBusy;
+
+    public static readonly TimeSpan ListenInterval = TimeSpan.FromSeconds(90);
 
     public LoadGovernor(LoadSettings settings, IReadOnlyList<TimeRange> quietHours)
     {
@@ -78,12 +90,25 @@ public sealed class LoadGovernor
             // Track every volume, also while everything is paused, so that a
             // volume that was busy a minute ago is not hit the moment a pause ends.
             var busy = _volumeBusy.GetValueOrDefault(name);
-            if (load.Online && load.ForeignBytesPerSecond > limit)
+            var clean = load.OwnReadBytesPerSecond <= 0;
+            if (clean)
+            {
+                _lastClean[name] = now;
+                _listening.Remove(name);
+            }
+            else if (load.ForeignBytesPerSecond > Math.Max(limit, load.OwnReadBytesPerSecond)
+                     || now - _lastClean.GetValueOrDefault(name, now) >= ListenInterval)
+            {
+                _listening.Add(name);
+            }
+            _lastClean.TryAdd(name, now);
+
+            if (load.Online && clean && load.ReadBytesPerSecond > limit)
             {
                 busy = true;
                 _volumeCalmSince.Remove(name);
             }
-            else if (busy)
+            else if (busy && clean)
             {
                 if (!_volumeCalmSince.TryGetValue(name, out var since))
                     _volumeCalmSince[name] = since = now;
@@ -100,6 +125,7 @@ public sealed class LoadGovernor
                 : quiet ? new VolumeDecision(name, PauseReason.QuietHours, 0)
                 : _cpuBusy ? new VolumeDecision(name, PauseReason.Cpu, sample.CpuPercent)
                 : busy ? new VolumeDecision(name, PauseReason.ForeignReads, load.ForeignBytesPerSecond / 1024 / 1024)
+                : _listening.Contains(name) ? new VolumeDecision(name, PauseReason.Listening, 0)
                 : new VolumeDecision(name, PauseReason.None, 0);
             result.Add(decision);
         }

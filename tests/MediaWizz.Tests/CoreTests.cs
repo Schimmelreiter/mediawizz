@@ -229,6 +229,23 @@ public class LoadGovernorTests
     }
 
     [Fact]
+    public void Read_ahead_is_told_from_other_readers_by_listening()
+    {
+        var g = new LoadGovernor(new LoadSettings { ForeignReadLimitMbPerSecond = 1, ResumeAfterSeconds = 60 }, []);
+        PauseReason At(int s, double reads, double own) => g.Decide(Sample(s, 5, reads * MB, own * MB))[0].Reason;
+        Assert.Equal(PauseReason.None, At(0, 0, 0));
+        Assert.Equal(PauseReason.None, At(5, 15, 10)); // read-ahead, less than our own
+        Assert.Equal(PauseReason.Listening, At(10, 30, 10)); // suspicious
+        Assert.Equal(PauseReason.Listening, At(15, 2, 1)); // the last file ends
+        Assert.Equal(PauseReason.None, At(20, 0, 0)); // nobody there: go on at once
+        Assert.Equal(PauseReason.None, At(100, 12, 10));
+        Assert.Equal(PauseReason.Listening, At(110, 12, 10)); // time to listen again
+        Assert.Equal(PauseReason.ForeignReads, At(115, 3, 0)); // somebody is there
+        Assert.Equal(PauseReason.ForeignReads, At(120, 0, 0));
+        Assert.Equal(PauseReason.None, At(180, 0, 0));
+    }
+
+    [Fact]
     public void Volume_busy_during_a_hand_pause_is_still_tracked()
     {
         var g = new LoadGovernor(new LoadSettings { ResumeAfterSeconds = 30 }, []) { UserPaused = true };
