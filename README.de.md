@@ -36,7 +36,7 @@ mwz install
 mwz install --data E:\Data\MediaWizz
 ```
 
-Mit der ersten Form liegen Datenbank, Einstellungen, Protokolle und Sicherungen in `C:\ProgramData\MediaWizz`, mit der zweiten anderswo. `install` richtet den Dienst ein (verzögerter automatischer Start, Neustart nach Absturz) und startet das Tray-Symbol bei jeder Anmeldung. `mwz uninstall` entfernt beides und lässt den Datenordner stehen.
+Mit der ersten Form liegen Datenbank, Einstellungen, Protokolle und Sicherungen in `C:\ProgramData\MediaWizz`, mit der zweiten anderswo. `install` richtet den Dienst ein (verzögerter automatischer Start, Neustart nach Absturz) und startet das Tray-Symbol bei jeder Anmeldung. Außerdem schützt `install` den Programmordner: Danach können nur noch Administratoren etwas darin ändern. MediaWizz gehört deshalb in einen eigenen Ordner. `mwz uninstall` entfernt beides und lässt den Datenordner stehen.
 
 Danach im Tray-Symbol **Einstellungen…** öffnen und die zu überwachenden Ordner eintragen.
 
@@ -90,7 +90,7 @@ check:
   threads: 6
 ```
 
-[ffmpeg](https://ffmpeg.org) liegt nicht bei; nötig ist Version 6.1 oder neuer. Ohne Pfad sucht MediaWizz im eigenen Ordner und im PATH. Eine vollständige Prüfung liest jedes Byte einmal: Bei einer großen Sammlung dauert das Tage bis Wochen. Sie pausiert und läuft weiter, wie es der Lastschutz vorgibt.
+[ffmpeg](https://ffmpeg.org) liegt nicht bei; nötig ist Version 6.1 oder neuer. Ohne Pfad sucht MediaWizz im eigenen Ordner und im PATH. Der Dienst startet ffmpeg unter dem Konto LocalService ohne Privilegien und mit niedriger Integritätsstufe. Ein präpariertes Video oder ein ausgetauschtes ffmpeg bekommt so keine Systemrechte; der Ordner von ffmpeg muss dafür für alle Benutzer lesbar sein. Eine vollständige Prüfung liest jedes Byte einmal: Bei einer großen Sammlung dauert das Tage bis Wochen. Sie pausiert und läuft weiter, wie es der Lastschutz vorgibt.
 
 ### Lastschutz
 

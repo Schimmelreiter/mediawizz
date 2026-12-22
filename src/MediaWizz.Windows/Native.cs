@@ -257,6 +257,10 @@ internal static class Native
     public static extern bool CreateProcessW(string application, System.Text.StringBuilder command, IntPtr processAttributes,
         IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string? directory, ref STARTUPINFOEX startup, out PROCESS_INFORMATION info);
 
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CreateProcessAsUserW(SafeAccessTokenHandle token, string application, System.Text.StringBuilder command, IntPtr processAttributes,
+        IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string? directory, ref STARTUPINFOEX startup, out PROCESS_INFORMATION info);
+
     [DllImport("kernel32.dll")]
     public static extern int ResumeThread(IntPtr thread);
 

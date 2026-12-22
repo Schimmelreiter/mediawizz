@@ -168,6 +168,9 @@ internal static class Program
         var dataDirectory = DataLocation.Resolve(null, WindowsPlatform.RegistryDataDirectory);
         Directory.CreateDirectory(dataDirectory);
 
+        if (!Protect(folder))
+            Console.Error.WriteLine(Text.Get("cli.unprotected", folder));
+
         if (Sc("query", ServiceName) != 0)
             Must(Sc("create", ServiceName, "binPath=", $"\"{exe}\" service", "start=", "delayed-auto", "DisplayName=", "MediaWizz"));
         else
@@ -203,9 +206,27 @@ internal static class Program
             throw new InvalidOperationException($"sc.exe exit code {exitCode}");
     }
 
-    private static int Sc(params string[] args)
+    /// <summary>
+    /// Only administrators may change the program from now on; whoever can
+    /// replace MediaWizz.exe would otherwise have the rights of the system. On
+    /// drives other than C: Windows lets every user write by default.
+    /// </summary>
+    private static bool Protect(string folder)
     {
-        var info = new ProcessStartInfo("sc.exe") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        folder = Path.TrimEndingDirectorySeparator(folder);
+        if (Path.GetPathRoot(folder) == folder)
+            return false; // unpacked right into a drive: not ours to close
+        return Run("icacls.exe", folder, "/setowner", "*S-1-5-32-544", "/T", "/C", "/Q") == 0
+            && Run("icacls.exe", folder, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "/Q") == 0
+            && Run("icacls.exe", folder, "/remove", "*S-1-5-11", "/Q") == 0
+            && Run("icacls.exe", Path.Combine(folder, "*"), "/reset", "/T", "/C", "/Q") == 0;
+    }
+
+    private static int Sc(params string[] args) => Run("sc.exe", args);
+
+    private static int Run(string program, params string[] args)
+    {
+        var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, program)) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args)
             info.ArgumentList.Add(a);
         using var process = Process.Start(info)!;

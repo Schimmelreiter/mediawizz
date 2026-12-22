@@ -30,6 +30,8 @@ internal sealed class Player : IPlayer
         SafeFileHandle? input = null, outRead = null, outWrite = null, errRead = null, errWrite = null;
         var list = IntPtr.Zero;
         var handles = IntPtr.Zero;
+        // Empty, not null: another account may not use the desktop of the service, so Windows makes one for it.
+        var desktop = Marshal.StringToHGlobalUni("");
         try
         {
             Marshal.StructureToPtr(inherit, attributes, false);
@@ -60,12 +62,18 @@ internal sealed class Player : IPlayer
                 hStdOutput = outWrite.DangerousGetHandle(),
                 hStdError = errWrite.DangerousGetHandle(),
                 lpAttributeList = list,
+                lpDesktop = LowRights.Token is null ? IntPtr.Zero : desktop,
             };
             var command = new StringBuilder($"\"{ffmpeg}\" -hide_banner -nostdin -v error -threads {threads} -i fd: "
                 + $"-map 0:V? {(audio ? "-map 0:a? " : "")}-max_error_rate 1 -fps_mode passthrough -progress pipe:1 -stats_period 0.1 -f null -");
-            if (!CreateProcessW(ffmpeg, command, IntPtr.Zero, IntPtr.Zero, true,
-                    EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS,
-                    IntPtr.Zero, null, ref startup, out var info))
+            const uint flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS;
+            PROCESS_INFORMATION info;
+            var token = LowRights.Token;
+            var folder = Path.GetDirectoryName(ffmpeg);
+            var started = token is null
+                ? CreateProcessW(ffmpeg, command, IntPtr.Zero, IntPtr.Zero, true, flags, IntPtr.Zero, folder, ref startup, out info)
+                : CreateProcessAsUserW(token, ffmpeg, command, IntPtr.Zero, IntPtr.Zero, true, flags, IntPtr.Zero, folder, ref startup, out info);
+            if (!started)
                 throw new Win32Exception();
             _process = new SafeProcessHandle(info.hProcess, true);
             Helpers.Adopt(info.hProcess);
@@ -92,6 +100,7 @@ internal sealed class Player : IPlayer
                 DeleteProcThreadAttributeList(list);
                 Marshal.FreeHGlobal(list);
             }
+            Marshal.FreeHGlobal(desktop);
             Marshal.FreeHGlobal(handles);
             Marshal.FreeHGlobal(attributes);
         }

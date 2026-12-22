@@ -36,7 +36,7 @@ mwz install
 mwz install --data E:\Data\MediaWizz
 ```
 
-The first form keeps database, settings, logs and backups in `C:\ProgramData\MediaWizz`, the second elsewhere. Install registers the service (delayed automatic start, restarts after a crash) and starts the tray icon at every sign-in. `mwz uninstall` removes both and leaves the data folder.
+The first form keeps database, settings, logs and backups in `C:\ProgramData\MediaWizz`, the second elsewhere. Install registers the service (delayed automatic start, restarts after a crash) and starts the tray icon at every sign-in. It also closes the program folder: from then on only administrators can change what is in it, so unpack MediaWizz into a folder of its own. `mwz uninstall` removes both and leaves the data folder.
 
 Then open **Settings…** from the tray icon and add the folders to watch.
 
@@ -90,7 +90,7 @@ check:
   threads: 6
 ```
 
-[ffmpeg](https://ffmpeg.org) is not included; version 6.1 or later is needed. Without a path MediaWizz searches its own folder and PATH. A complete check reads every byte once: expect days to weeks for a large collection. It pauses and resumes with the load protection.
+[ffmpeg](https://ffmpeg.org) is not included; version 6.1 or later is needed. Without a path MediaWizz searches its own folder and PATH. The service runs ffmpeg under the account LocalService without privileges and with low integrity, so a crafted video or a replaced ffmpeg does not get the rights of the system; its folder must be readable for all users. A complete check reads every byte once: expect days to weeks for a large collection. It pauses and resumes with the load protection.
 
 ### Load protection
 
