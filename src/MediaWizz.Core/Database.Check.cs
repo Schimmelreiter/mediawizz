@@ -216,7 +216,18 @@ public sealed partial class Database
         }
     }
 
-    private const string IsProblem = "(play_state IN ('damaged', 'unplayable') OR crc_state IN ('mismatch', 'corrupt')) AND state <> 'deleted'";
+    private const string IsProblem =
+        "(play_state IN ('damaged', 'unplayable') OR crc_state IN ('mismatch', 'corrupt') OR measure_error IS NOT NULL) AND state <> 'deleted'";
+
+    /// <summary>Kind of the problem of a file that could not be measured.</summary>
+    public const string Unreadable = "unreadable";
+
+    /// <summary>Why a file could not be measured last time, or null.</summary>
+    public string? MeasureErrorOf(FileRecord file)
+    {
+        lock (_gate)
+            return Scalar("SELECT measure_error FROM files WHERE id = $id", ("$id", file.Id)) as string;
+    }
 
     public long CountProblems() => Count($"SELECT count(*) FROM files WHERE {IsProblem}");
 
@@ -225,7 +236,7 @@ public sealed partial class Database
         lock (_viewGate)
         {
             using var cmd = View($"""
-                SELECT path, play_state, crc_state, crc_note, report, decoded, verified FROM files
+                SELECT path, play_state, crc_state, crc_note, report, decoded, verified, measure_error, measured FROM files
                 WHERE {IsProblem} ORDER BY path LIMIT $n
                 """, ("$n", count));
             using var r = cmd.ExecuteReader();
@@ -239,6 +250,11 @@ public sealed partial class Database
                 {
                     var check = S(4) is { } json ? JsonSerializer.Deserialize<FileReport>(json, Pipe.Json) : null;
                     list.Add(new Problem(r.GetString(0), S(1)!, Text.Describe(check), S(5)));
+                }
+                else if (S(7) is { } error)
+                {
+                    // Once a check has found the file unplayable, that says more.
+                    list.Add(new Problem(r.GetString(0), Unreadable, Text.MeasureError(error), S(8)));
                 }
             }
             return list;

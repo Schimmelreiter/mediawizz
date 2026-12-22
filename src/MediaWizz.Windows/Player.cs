@@ -24,6 +24,14 @@ internal sealed class Player : IPlayer
     private long _read;
 
     public Player(string ffmpeg, string file, int threads, bool audio, DecodeLog log)
+        : this(ffmpeg, $"-hide_banner -nostdin -v error -threads {threads} -i fd: "
+            + $"-map 0:V? {(audio ? "-map 0:a? " : "")}-max_error_rate 1 -fps_mode passthrough -progress pipe:1 -stats_period 0.1 -f null -",
+            file, log.Progress, log.Message)
+    {
+    }
+
+    /// <summary>Any program of the ffmpeg family, with the file as its standard input and the rights of nobody.</summary>
+    public Player(string ffmpeg, string arguments, string file, Action<string> output, Action<string> messages)
     {
         var inherit = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<SECURITY_ATTRIBUTES>(), bInheritHandle = 1 };
         var attributes = Marshal.AllocHGlobal(inherit.nLength);
@@ -64,8 +72,7 @@ internal sealed class Player : IPlayer
                 lpAttributeList = list,
                 lpDesktop = LowRights.Token is null ? IntPtr.Zero : desktop,
             };
-            var command = new StringBuilder($"\"{ffmpeg}\" -hide_banner -nostdin -v error -threads {threads} -i fd: "
-                + $"-map 0:V? {(audio ? "-map 0:a? " : "")}-max_error_rate 1 -fps_mode passthrough -progress pipe:1 -stats_period 0.1 -f null -");
+            var command = new StringBuilder($"\"{ffmpeg}\" {arguments}");
             const uint flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS;
             PROCESS_INFORMATION info;
             var token = LowRights.Token;
@@ -85,7 +92,7 @@ internal sealed class Player : IPlayer
             NtSetInformationProcess(info.hProcess, ProcessIoPriority, ref veryLow, sizeof(int));
             ResumeThread(info.hThread);
             CloseHandle(info.hThread);
-            _output = Task.WhenAll(Read(outRead, log.Progress), Read(errRead, log.Message));
+            _output = Task.WhenAll(Read(outRead, output), Read(errRead, messages));
             outRead = errRead = null; // now owned by the readers
         }
         finally

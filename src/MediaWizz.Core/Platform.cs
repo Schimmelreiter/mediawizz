@@ -74,6 +74,12 @@ public interface IPlatform
     /// <summary>Full path of a program: the given one if it exists, otherwise a search in PATH; null if there is none.</summary>
     string? FindProgram(string given, string name);
 
+    /// <summary>
+    /// What ffprobe says about a file (<see cref="ProbeReport.Arguments"/>), with the
+    /// same low rights as the player; null when it fails or does not finish in time.
+    /// </summary>
+    string? Probe(string ffprobe, string physicalPath, TimeSpan limit) => null;
+
     /// <summary>Opens a file for reading such that others may still rename, delete or write it.</summary>
     Stream OpenShared(string physicalPath);
 

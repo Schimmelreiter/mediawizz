@@ -27,6 +27,39 @@ public sealed partial class Engine
     private readonly Dictionary<string, Measuring> _measuring = new(StringComparer.OrdinalIgnoreCase);
     private volatile bool _stopping;
     private readonly HashSet<string> _failedOnce = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(60);
+    private (string? Ffmpeg, string? Found) _ffprobe = ("?", null);
+
+    /// <summary>ffprobe, which comes with ffmpeg and lies next to it; null if there is none.</summary>
+    private string? Ffprobe()
+    {
+        var ffmpeg = Ffmpeg();
+        lock (_gate)
+        {
+            if (_ffprobe.Ffmpeg == ffmpeg)
+                return _ffprobe.Found;
+        }
+        var beside = ffmpeg is null ? null : Path.Combine(Path.GetDirectoryName(ffmpeg) ?? "", "ffprobe.exe");
+        var found = beside is not null && File.Exists(beside) ? beside : _platform.FindProgram("", "ffprobe.exe");
+        lock (_gate)
+            _ffprobe = (ffmpeg, found);
+        return found;
+    }
+
+    /// <summary>The second opinion on a file; null when there is no ffprobe or it cannot read the file either.</summary>
+    private FileReport? Probe(string physical)
+    {
+        if (Ffprobe() is not { } program || _platform.Probe(program, physical, ProbeLimit) is not { } json)
+            return null;
+        try
+        {
+            return ProbeReport.Parse(json) is { Error: null } report ? report : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private void StartMeasuring(Database db)
     {
@@ -174,51 +207,85 @@ public sealed partial class Engine
             return;
         }
 
-        if (known.TryGetValue(info.Name, out var report) && report.Measured is not null && report.Fits(file.Size, file.ModifiedTicks))
+        // A report without a result is not taken over: the file gets another try.
+        if (known.TryGetValue(info.Name, out var kept) && kept.Measured is not null && kept.Error is null
+            && kept.Fits(file.Size, file.ModifiedTicks))
         {
-            var brought = report.Tags;
-            report.Tags = [];
-            db.SetReport(file, report); // measured before, e.g. by another installation or before a move
+            var brought = kept.Tags;
+            kept.Tags = [];
+            db.SetReport(file, kept); // measured before, e.g. by another installation or before a move
             SyncTags(db, file, physical, emptyCounts: false, brought);
             return;
         }
-        try
+
+        var before = db.MeasureErrorOf(file);
+        FileReport? report = null;
+        if (file.Size == 0)
+            report = new FileReport { Error = "empty file" };
+        // What the measuring program never finished with goes to the second opinion right away.
+        var asked = report is null && before is "no result within the time limit" or "the file crashes the measuring program";
+        if (asked)
+            report = Probe(physical);
+        if (report is null)
         {
-            report = MediaInfoReport.Parse(measurer.Measure(physical));
-        }
-        catch (ObjectDisposedException) when (_stopping)
-        {
-            return;
-        }
-        catch (Exception e) when (e is MeasureException or JsonException)
-        {
-            if (_stopping)
-                return;
-            info.Refresh();
-            if (!info.Exists)
+            string? failure = null;
+            try
             {
-                db.Postpone(file, TimeSpan.FromHours(1)); // the volume went away: no verdict on the file
+                report = MediaInfoReport.Parse(measurer.Measure(physical));
+            }
+            catch (ObjectDisposedException) when (_stopping)
+            {
                 return;
             }
-            // The helper runs with the lowest priority and may simply not have got its turn. Only the second failure counts.
-            bool first;
-            lock (_failedOnce)
-                first = _failedOnce.Add(file.Path);
-            if (first)
+            catch (Exception e) when (e is MeasureException or JsonException)
             {
-                db.Postpone(file, TimeSpan.FromHours(2));
-                return;
+                if (_stopping)
+                    return;
+                info.Refresh();
+                if (!info.Exists)
+                {
+                    db.Postpone(file, TimeSpan.FromHours(1)); // the volume went away: no verdict on the file
+                    return;
+                }
+                failure = e.Message;
             }
-            _log.Warn($"{file.Path}: {e.Message}");
-            report = new FileReport { Error = e.Message };
+            if (failure is not null || report!.Error is not null)
+            {
+                // MediaInfo gives up on some files that play well, and hangs on a few. ffprobe may know better.
+                if ((asked ? null : Probe(physical)) is { } second)
+                {
+                    report = second;
+                }
+                else if (failure is not null)
+                {
+                    // The helper runs with the lowest priority and may simply not have got its turn. Only the second failure counts.
+                    bool first;
+                    lock (_failedOnce)
+                        first = _failedOnce.Add(file.Path);
+                    if (first)
+                    {
+                        db.Postpone(file, TimeSpan.FromHours(2));
+                        return;
+                    }
+                    report = new FileReport { Error = failure };
+                }
+            }
         }
+        if (report is null)
+            return; // cannot happen: every way above ends with a report or leaves
         report.Name = info.Name;
         report.Size = file.Size;
         report.Modified = FileReport.Stamp(file.ModifiedTicks);
         report.Measured = Database.Now();
-        db.SetReport(file, report);
+        var stored = db.SetReport(file, report);
         lock (_failedOnce)
             _failedOnce.Remove(file.Path);
+        if (stored && report.Error is { } error && error != before)
+        {
+            _log.Warn($"{file.Path}: {error}");
+            db.AddEvent(Database.Unreadable, file.Path, error);
+            _home.Problem(file.Path, Database.Unreadable, Text.MeasureError(error));
+        }
         SyncTags(db, file, physical, emptyCounts: false, known.GetValueOrDefault(info.Name)?.Tags);
     }
 

@@ -29,7 +29,7 @@ public sealed record FileRecord(
 /// </summary>
 public sealed partial class Database : IDisposable
 {
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 7;
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
 
@@ -161,6 +161,20 @@ public sealed partial class Database : IDisposable
                 BEGIN;
                 ALTER TABLE files ADD COLUMN tag_stream INTEGER;
                 PRAGMA user_version = 6;
+                COMMIT;
+                """);
+        }
+        if (version < 7)
+        {
+            // Why a file could not be measured, as a column of its own: such files count as problems.
+            // Those known so far are measured once more, now with a second opinion.
+            Execute("""
+                BEGIN;
+                ALTER TABLE files ADD COLUMN measure_error TEXT;
+                UPDATE files SET measure_error = json_extract(report, '$.error')
+                    WHERE report LIKE '%"error"%' AND json_valid(report);
+                UPDATE files SET state = 'new', retry_after = 0 WHERE measure_error IS NOT NULL AND state <> 'deleted';
+                PRAGMA user_version = 7;
                 COMMIT;
                 """);
         }
@@ -417,13 +431,14 @@ public sealed partial class Database : IDisposable
         lock (_gate)
         {
             var done = Execute("""
-                UPDATE files SET report = $r, measured = $t, retry_after = 0,
+                UPDATE files SET report = $r, measured = $t, retry_after = 0, measure_error = $e,
                     decoded = coalesce(decoded, $d), play_state = coalesce(play_state, $ps),
                     state = CASE WHEN crc32 IS NULL AND $c IS NULL THEN 'measured' ELSE 'verify' END,
                     crc32 = coalesce(crc32, $c)
                 WHERE id = $id AND path = $p AND size = $s AND mtime = $m AND state = 'new'
                 """, ("$r", JsonSerializer.Serialize(report, Pipe.Json)), ("$t", report.Measured ?? Now()), ("$id", file.Id),
                 ("$d", report.Check?.Time), ("$ps", report.Check?.Result), ("$c", report.CrcProblem is null ? report.Crc32 : null),
+                ("$e", report.Error),
                 ("$p", file.Path), ("$s", file.Size), ("$m", file.ModifiedTicks)) > 0;
             if (done && file.VolumeId is { } volume)
                 MarkDirtyLocked(file.Path, volume);

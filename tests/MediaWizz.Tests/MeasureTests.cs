@@ -229,3 +229,85 @@ public sealed class MeasureDatabaseTests : IDisposable
         Assert.Equal([@"E:\P\Film\a.avi"], _db.FindByReference(_v, 7).Select(r => r.Path));
     }
 }
+
+public class ProbeReportTests
+{
+    [Fact]
+    public void Reads_what_ffprobe_says()
+    {
+        // A transport stream under the name of an MP4 file: MediaInfo never finishes with some of these.
+        const string json = """
+            {"streams":[
+              {"index":0,"codec_name":"h264","profile":"High","codec_type":"video","width":640,"height":480,
+               "display_aspect_ratio":"4:3","field_order":"progressive","r_frame_rate":"30/1","avg_frame_rate":"30000/1001",
+               "disposition":{"attached_pic":0}},
+              {"index":1,"codec_name":"aac","codec_type":"audio","channels":2,"bit_rate":"96000","tags":{"language":"eng"}},
+              {"index":2,"codec_name":"mjpeg","codec_type":"video","width":600,"height":600,"disposition":{"attached_pic":1}}],
+             "format":{"format_name":"mpegts","duration":"199.857667","bit_rate":"555000"}}
+            """;
+        var report = ProbeReport.Parse(json);
+        Assert.Null(report.Error);
+        Assert.Equal(("MPEG-TS", 199.9, 555L), (report.Container, report.Duration, report.BitrateKbit));
+        var video = report.Video!;
+        Assert.Equal(("h264", "High", 640, 480, "progressive"), (video.Codec, video.Profile, video.Width, video.Height, video.Scan));
+        Assert.Equal((1.333, 29.97), (video.Aspect, video.Fps));
+        // No bitrate of its own: the file's minus the audio.
+        Assert.Equal((459L, true), (video.BitrateKbit, video.BitrateEstimated));
+        Assert.Equal(0.05, video.BitsPerPixel);
+        var audio = Assert.Single(report.Audio);
+        Assert.Equal(("aac", 2, 96L, "eng"), (audio.Codec, audio.Channels, audio.BitrateKbit, audio.Language));
+    }
+
+    [Theory]
+    [InlineData("mov,mp4,m4a,3gp,3g2,mj2", "MPEG-4")]
+    [InlineData("matroska,webm", "Matroska")]
+    [InlineData("asf", "Windows Media")]
+    [InlineData("nut", "nut")]
+    public void Names_containers_like_MediaInfo(string name, string expected) => Assert.Equal(expected, ProbeReport.Container(name));
+
+    [Theory]
+    [InlineData("""{"format":{"format_name":"mp3","duration":"1.0"},"streams":[]}""")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    public void Nothing_playable_is_an_error(string json) => Assert.NotNull(ProbeReport.Parse(json).Error);
+}
+
+public sealed class UnreadableTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("mwz").FullName;
+    private readonly Database _db;
+    private readonly long _v;
+
+    public UnreadableTests()
+    {
+        _db = new Database(Path.Combine(_dir, "t.db"));
+        _v = _db.UpsertVolume("v", "V", @"E:\", true);
+    }
+
+    public void Dispose()
+    {
+        _db.Dispose();
+        Directory.Delete(_dir, true);
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_measured_is_a_problem()
+    {
+        const string path = @"E:\Media\Videos\Drama\One\one.avi";
+        _db.RecordSeen(path, _v, 1, 5, 5);
+        var file = _db.Find(path)!;
+        Assert.True(_db.SetReport(file, new FileReport { Name = "one.avi", Size = 5, Error = "not a known media format", Measured = "2026-01-01T00:00:00Z" }));
+        Assert.Equal("not a known media format", _db.MeasureErrorOf(file));
+        Assert.Equal(1, _db.CountProblems());
+        var problem = Assert.Single(_db.Problems(10));
+        Assert.Equal((path, Database.Unreadable, "2026-01-01T00:00:00Z"), (problem.Path, problem.Kind, problem.Time));
+        Assert.Equal(Text.MeasureError("not a known media format"), problem.Detail);
+
+        // Changed and measured again, this time with a result: no problem any more.
+        _db.RecordSeen(path, _v, 1, 6, 6);
+        Assert.True(_db.SetReport(_db.Find(path)!, new FileReport { Name = "one.avi", Size = 6, Container = "AVI" }));
+        Assert.Null(_db.MeasureErrorOf(file));
+        Assert.Equal(0, _db.CountProblems());
+        Assert.Empty(_db.Problems(10));
+    }
+}

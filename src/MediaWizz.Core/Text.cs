@@ -46,6 +46,17 @@ public static class Text
         return string.Join("; ", parts);
     }
 
+    /// <summary>The reason a file could not be measured, in the language of the user. Reports keep it in English.</summary>
+    public static string MeasureError(string error) => error switch
+    {
+        "empty file" => Get("measure.empty"),
+        "not a known media format" => Get("measure.unknown"),
+        "no result within the time limit" => Get("measure.timeout"),
+        "the file crashes the measuring program" => Get("measure.crash"),
+        "not readable" => Get("measure.unreadable"),
+        _ => error,
+    };
+
     internal static IReadOnlyCollection<string> GermanKeys => German.Keys;
     internal static IReadOnlyCollection<string> EnglishKeys => English.Keys;
 
@@ -73,6 +84,12 @@ public static class Text
         ["problem.unplayable"] = "not playable",
         ["problem.mismatch"] = "differs from older checksum",
         ["problem.corrupt"] = "content changed by itself",
+        ["problem.unreadable"] = "not readable",
+        ["measure.empty"] = "empty file",
+        ["measure.unknown"] = "no known media format",
+        ["measure.timeout"] = "no result within the time limit",
+        ["measure.crash"] = "crashes the measuring program",
+        ["measure.unreadable"] = "no usable answer from the measuring program",
         ["describe.ends"] = "ends at {0} of {1}",
         ["describe.spots"] = "faults in {0:N0} places",
         ["problems.title"] = "MediaWizz – problems",
@@ -303,6 +320,12 @@ public static class Text
         ["problem.unplayable"] = "nicht abspielbar",
         ["problem.mismatch"] = "weicht von älterer Prüfsumme ab",
         ["problem.corrupt"] = "Inhalt von selbst verändert",
+        ["problem.unreadable"] = "nicht lesbar",
+        ["measure.empty"] = "leere Datei",
+        ["measure.unknown"] = "kein bekanntes Medienformat",
+        ["measure.timeout"] = "kein Ergebnis innerhalb der Zeit",
+        ["measure.crash"] = "bringt das Messprogramm zum Absturz",
+        ["measure.unreadable"] = "keine brauchbare Antwort des Messprogramms",
         ["describe.ends"] = "endet bei {0} von {1}",
         ["describe.spots"] = "Fehler an {0:N0} Stellen",
         ["problems.title"] = "MediaWizz – Probleme",

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 using Microsoft.Win32;
 using static MediaWizz.Windows.Native;
 
@@ -195,6 +196,27 @@ public sealed class WindowsPlatform : IPlatform
 
     public IPlayer StartPlayer(string ffmpeg, string physicalPath, int threads, bool audio, DecodeLog log) =>
         new Player(ffmpeg, physicalPath, threads, audio, log);
+
+    public string? Probe(string ffprobe, string physicalPath, TimeSpan limit)
+    {
+        var text = new StringBuilder();
+        try
+        {
+            using var probe = new Player(ffprobe, ProbeReport.Arguments + " -i fd:", physicalPath, line => text.Append(line), _ => { });
+            var end = DateTime.UtcNow + limit;
+            while (!probe.Finished)
+            {
+                if (DateTime.UtcNow > end)
+                    return null;
+                Thread.Sleep(20);
+            }
+            return probe.ExitCode == 0 && text.Length > 0 ? text.ToString() : null;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
+        {
+            return null;
+        }
+    }
 
     public string? ReadStream(string physicalPath, string name)
     {

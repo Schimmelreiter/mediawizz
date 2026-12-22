@@ -250,3 +250,130 @@ public static class MediaInfoReport
     private static double? Round(double? d, int digits) => d is { } x ? Math.Round(x, digits) : null;
     private static long? Kbit(double? bits) => bits > 0 ? (long)Math.Round(bits.Value / 1000) : null;
 }
+
+/// <summary>
+/// Turns the JSON output of ffprobe into a report: the second opinion for files
+/// that MediaInfo cannot read or never finishes with.
+/// </summary>
+public static class ProbeReport
+{
+    /// <summary>What ffprobe is asked for; the answer is one JSON document.</summary>
+    public const string Arguments = "-v error -show_format -show_streams -of json=c=1";
+
+    public static FileReport Parse(string json)
+    {
+        var report = new FileReport();
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            report.Error = "not readable";
+            return report;
+        }
+        double? totalBits = null;
+        if (root.TryGetProperty("format", out var format) && format.ValueKind == JsonValueKind.Object)
+        {
+            report.Container = Container(Str(format, "format_name"));
+            report.Duration = Num(format, "duration") is { } d and > 0 ? Math.Round(d, 1) : null;
+            totalBits = Num(format, "bit_rate");
+            report.BitrateKbit = Kbit(totalBits);
+        }
+        JsonElement? video = null;
+        if (root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var stream in streams.EnumerateArray())
+            {
+                switch (Str(stream, "codec_type"))
+                {
+                    case "video" when video is null && !IsPicture(stream):
+                        video = stream;
+                        break;
+                    case "audio":
+                        report.Audio.Add(new AudioReport
+                        {
+                            Codec = Str(stream, "codec_name"),
+                            Channels = (int?)Num(stream, "channels"),
+                            BitrateKbit = Kbit(Num(stream, "bit_rate")),
+                            Language = stream.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Object
+                                ? Str(tags, "language") : null,
+                        });
+                        break;
+                }
+            }
+        }
+        if (video is { } v)
+        {
+            var bits = Num(v, "bit_rate");
+            var estimated = false;
+            if (bits is null or <= 0 && totalBits > 0)
+            {
+                bits = Math.Max(0, totalBits.Value - report.Audio.Sum(a => a.BitrateKbit ?? 0) * 1000.0);
+                estimated = bits > 0;
+            }
+            var info = new VideoReport
+            {
+                Codec = Str(v, "codec_name"),
+                Profile = Str(v, "profile"),
+                Width = (int)(Num(v, "width") ?? 0),
+                Height = (int)(Num(v, "height") ?? 0),
+                Aspect = Ratio(Str(v, "display_aspect_ratio"), ':') is { } a ? Math.Round(a, 3) : null,
+                Fps = (Ratio(Str(v, "avg_frame_rate"), '/') ?? Ratio(Str(v, "r_frame_rate"), '/')) is { } f ? Math.Round(f, 3) : null,
+                Scan = Str(v, "field_order") switch
+                {
+                    null or "unknown" => null,
+                    "progressive" => "progressive",
+                    _ => "interlaced",
+                },
+                BitrateKbit = Kbit(bits),
+                BitrateEstimated = estimated,
+            };
+            if (info.Aspect is null && info is { Width: > 0, Height: > 0 })
+                info.Aspect = Math.Round((double)info.Width / info.Height, 3);
+            if (bits > 0 && info is { Width: > 0, Height: > 0, Fps: > 0 })
+                info.BitsPerPixel = Math.Round(bits.Value / ((double)info.Width * info.Height * info.Fps.Value), 3);
+            report.Video = info;
+        }
+        if (report.Video is null && report.Audio.Count == 0)
+            report.Error = "not a known media format";
+        return report;
+    }
+
+    /// <summary>A cover picture inside the file is no video.</summary>
+    private static bool IsPicture(JsonElement stream) =>
+        stream.TryGetProperty("disposition", out var d) && d.ValueKind == JsonValueKind.Object && Num(d, "attached_pic") == 1;
+
+    /// <summary>ffprobe names its readers; the report uses the names MediaInfo gives the same containers.</summary>
+    internal static string? Container(string? name) => name?.Split(',')[0] switch
+    {
+        null or "" => null,
+        "mov" or "mp4" or "m4a" or "3gp" => "MPEG-4",
+        "matroska" or "webm" => "Matroska",
+        "avi" => "AVI",
+        "asf" => "Windows Media",
+        "mpegts" => "MPEG-TS",
+        "mpeg" => "MPEG-PS",
+        "flv" => "Flash Video",
+        "rm" => "RealMedia",
+        "ogg" => "Ogg",
+        var other => other,
+    };
+
+    private static string? Str(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var p) && p.ValueKind is JsonValueKind.String or JsonValueKind.Number
+        && p.ToString().Trim() is { Length: > 0 } s ? s : null;
+
+    private static double? Num(JsonElement e, string name) =>
+        double.TryParse(Str(e, name), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
+
+    /// <summary>"30000/1001" or "16:9" as a number; null for "0/0" and the like.</summary>
+    private static double? Ratio(string? text, char separator)
+    {
+        if (text?.Split(separator) is not [var a, var b]
+            || !double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
+            || !double.TryParse(b, NumberStyles.Float, CultureInfo.InvariantCulture, out var y) || x <= 0 || y <= 0)
+            return null;
+        return x / y;
+    }
+
+    private static long? Kbit(double? bits) => bits > 0 ? (long)Math.Round(bits.Value / 1000) : null;
+}
