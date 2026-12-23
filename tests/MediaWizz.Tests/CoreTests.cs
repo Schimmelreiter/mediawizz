@@ -208,8 +208,8 @@ public class LoadGovernorTests
         var g = new LoadGovernor(new LoadSettings { CpuLimitPercent = 60, ResumeAfterSeconds = 60 }, []);
         Assert.True(g.Decide(Sample(0, 10))[0].MayWork);
         Assert.Equal(PauseReason.Cpu, g.Decide(Sample(5, 90))[0].Reason);
-        Assert.Equal(PauseReason.Cpu, g.Decide(Sample(10, 10))[0].Reason);
-        Assert.Equal(PauseReason.Cpu, g.Decide(Sample(60, 10))[0].Reason);
+        Assert.Equal(PauseReason.Settling, g.Decide(Sample(10, 10))[0].Reason);
+        Assert.Equal(PauseReason.Settling, g.Decide(Sample(60, 10))[0].Reason);
         Assert.True(g.Decide(Sample(70, 10))[0].MayWork);
     }
 
@@ -241,17 +241,54 @@ public class LoadGovernorTests
         Assert.Equal(PauseReason.None, At(100, 12, 10));
         Assert.Equal(PauseReason.Listening, At(110, 12, 10)); // time to listen again
         Assert.Equal(PauseReason.ForeignReads, At(115, 3, 0)); // somebody is there
-        Assert.Equal(PauseReason.ForeignReads, At(120, 0, 0));
+        Assert.Equal(PauseReason.Settling, At(120, 0, 0)); // gone again, but only just
         Assert.Equal(PauseReason.None, At(180, 0, 0));
+    }
+
+    [Fact]
+    public void A_film_being_played_is_no_reason_to_stop_but_a_copy_is()
+    {
+        var g = new LoadGovernor(new LoadSettings { ResumeAfterSeconds = 60 }, []);
+        VolumeDecision At(int s, double reads) => g.Decide(Sample(s, 5, reads * MB, 0))[0];
+        Assert.True(At(0, 4).MayWork); // a player
+        Assert.True(At(5, 12).MayWork); // a film of very high quality
+        var copy = At(10, 80);
+        Assert.Equal((PauseReason.ForeignReads, 80), (copy.Reason, Math.Round(copy.Value)));
+        // The copy is through: what is shown is the wait, not a rate of next to nothing.
+        var after = At(15, 0.1);
+        Assert.Equal((PauseReason.Settling, 60), (after.Reason, Math.Round(after.Value)));
+        var later = At(55, 0);
+        Assert.Equal((PauseReason.Settling, 20), (later.Reason, Math.Round(later.Value)));
+        Text.Use("de");
+        try
+        {
+            Assert.Equal("wieder ruhig, weiter in 20 s", LoadGovernor.Describe(later));
+        }
+        finally
+        {
+            Text.Use(null);
+        }
+        Assert.True(At(75, 3).MayWork);
+    }
+
+    [Fact]
+    public void Settings_of_the_first_versions_get_the_new_read_limit()
+    {
+        // Their files hold the default of then; a value somebody chose stays.
+        Assert.Equal(20, Settings.Parse("version: 1\nload:\n  foreign_read_limit_mb_per_second: 1\n").Load.ForeignReadLimitMbPerSecond);
+        Assert.Equal(5, Settings.Parse("version: 1\nload:\n  foreign_read_limit_mb_per_second: 5\n").Load.ForeignReadLimitMbPerSecond);
+        Assert.Equal(1, Settings.Parse("version: 2\nload:\n  foreign_read_limit_mb_per_second: 1\n").Load.ForeignReadLimitMbPerSecond);
+        Assert.Equal(20, new Settings().Load.ForeignReadLimitMbPerSecond);
+        Assert.Equal(2, Settings.Parse("version: 1\n").Version);
     }
 
     [Fact]
     public void Volume_busy_during_a_hand_pause_is_still_tracked()
     {
         var g = new LoadGovernor(new LoadSettings { ResumeAfterSeconds = 30 }, []) { UserPaused = true };
-        Assert.Equal(PauseReason.User, g.Decide(Sample(0, 5, 5 * MB))[0].Reason);
+        Assert.Equal(PauseReason.User, g.Decide(Sample(0, 5, 50 * MB))[0].Reason);
         g.UserPaused = false;
-        Assert.Equal(PauseReason.ForeignReads, g.Decide(Sample(10, 5, 0))[0].Reason);
+        Assert.Equal(PauseReason.Settling, g.Decide(Sample(10, 5, 0))[0].Reason);
         Assert.True(g.Decide(Sample(40, 5, 0))[0].MayWork);
     }
 

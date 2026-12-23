@@ -59,6 +59,20 @@ public sealed class HomeAssistantTests : IDisposable
     }
 
     [Fact]
+    public void A_volume_without_files_gets_no_entity()
+    {
+        // The watched folder lies there, with nothing but junctions to the other volumes.
+        var status = Status() with { Unused = [new("Data", @"E:\", true, "None", "ready", "ready", @"\\?\Volume{34-cd}\")] };
+        var messages = new HomeMessages(new HomeAssistantSettings(), "Media-PC");
+        var parts = messages.DiscoveryOf(status)["components"]!.AsObject();
+        // Only the platform: that is how an entity announced earlier is taken away.
+        Assert.Equal("""{"platform":"sensor"}""", parts["volume_34_cd"]!.ToJsonString());
+        Assert.NotNull(parts["volume_12_ab"]!["unique_id"]);
+        var volumes = HomeMessages.StateOf(status)["volumes"]!.AsObject();
+        Assert.Equal(["volume_12_ab"], volumes.Select(v => v.Key));
+    }
+
+    [Fact]
     public void State_holds_numbers_but_no_file_names()
     {
         var json = HomeMessages.StateOf(Status());

@@ -31,7 +31,9 @@ public sealed record ServiceStatus(
     long Problems,
     string? Hint,
     IReadOnlyList<Notice> Notices,
-    string? HomeAssistant = null);
+    string? HomeAssistant = null,
+    // Watched, but without a single file: not worth a line anywhere.
+    IReadOnlyList<VolumeStatus>? Unused = null);
 
 public sealed record PipeResponse(bool Ok, string? Error = null, ServiceStatus? Status = null, Settings? Settings = null,
     int Count = 0, IReadOnlyList<Problem>? Problems = null,

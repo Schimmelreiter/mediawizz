@@ -44,8 +44,16 @@ public sealed class LoadSettings
     /// <summary>Total processor load (all programs) above which MediaWizz pauses.</summary>
     public int CpuLimitPercent { get; set; } = 60;
 
-    /// <summary>Reads by other programs on a volume above which that volume is left alone.</summary>
-    public double ForeignReadLimitMbPerSecond { get; set; } = 1.0;
+    /// <summary>
+    /// Reads by other programs on a volume above which that volume is left alone. A film
+    /// being played stays far below it; a copy or a backup lies above.
+    /// </summary>
+    public double ForeignReadLimitMbPerSecond { get; set; } = DefaultReadLimit;
+
+    public const double DefaultReadLimit = 20;
+
+    /// <summary>The limit of the first versions, at which already a film being played stopped the work.</summary>
+    public const double FirstReadLimit = 1;
 
     /// <summary>How long things must stay calm before work goes on.</summary>
     public int ResumeAfterSeconds { get; set; } = 120;
@@ -80,7 +88,9 @@ public sealed class CheckSettings
 
 public sealed class Settings
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = CurrentVersion;
+
+    public const int CurrentVersion = 2;
 
     /// <summary>"auto", "de" or "en".</summary>
     public string Language { get; set; } = "auto";
@@ -176,6 +186,13 @@ public sealed class Settings
     /// <summary>Cleans the lists and returns the problems that stop the settings from being used.</summary>
     public List<string> Normalise()
     {
+        if (Version < 2)
+        {
+            // The files of the first versions hold their default, which proved far too careful.
+            if (Load.ForeignReadLimitMbPerSecond == LoadSettings.FirstReadLimit)
+                Load.ForeignReadLimitMbPerSecond = LoadSettings.DefaultReadLimit;
+            Version = CurrentVersion;
+        }
         Roots = Clean(Roots, s => s.TrimEnd('\\', '/'));
         Exclude = Clean(Exclude, s => s.Trim('\\', '/'));
         Extensions = Clean(Extensions, s => (s.StartsWith('.') ? s : "." + s).ToLowerInvariant());

@@ -205,6 +205,10 @@ public sealed class HomeMessages
             part["default_entity_id"] = $"sensor.mediawizz_volume_{Word(v.Name)}";
         }
 
+        // A volume without files gets no entity; one it had before is taken away like this.
+        foreach (var v in s.Unused ?? [])
+            parts[VolumeKey(v)] = new JsonObject { ["platform"] = "sensor" };
+
         var found = Add("event", "event", Text.Get("ha.event"), "mdi:file-alert-outline");
         found["state_topic"] = Event;
         found["event_types"] = new JsonArray("problem", "finished");

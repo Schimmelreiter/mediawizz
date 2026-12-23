@@ -451,6 +451,20 @@ public sealed partial class Database : IDisposable
 
     public long CountFiles() => Count("SELECT count(*) FROM files WHERE state <> 'deleted'");
 
+    /// <summary>Known files per volume. A volume that only holds the watched folder with its junctions has none.</summary>
+    public IReadOnlyDictionary<long, long> CountFilesByVolume()
+    {
+        lock (_gate)
+        {
+            using var cmd = Command("SELECT volume_id, count(*) FROM files WHERE state <> 'deleted' GROUP BY volume_id");
+            using var r = cmd.ExecuteReader();
+            var counts = new Dictionary<long, long>();
+            while (r.Read())
+                counts[r.GetInt64(0)] = r.GetInt64(1);
+            return counts;
+        }
+    }
+
     /// <summary>Files that still have to be measured.</summary>
     public long CountWaiting() => Count("SELECT count(*) FROM files WHERE state = 'new'");
 

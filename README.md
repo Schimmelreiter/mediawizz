@@ -24,7 +24,7 @@ Planned, in this order:
 - **Checks every video completely**, if you want: ffmpeg plays each file from start to end without output. Oddities of the container that nobody notices do not count; real faults are counted by place. The verdict is *ok*, *minor* (a few short faults), *damaged* or *unplayable*. A file that ends long before its stated duration is found too.
 - **Watches the content** with a CRC32 per file, computed in the same pass. It is kept in the database, in the NTFS stream `CRC32` of the file (as RapidCRC does; the file's dates do not change) and in an `.sfv` list per folder. Lists made by others are only added to. If size and date are unchanged but the content is not, MediaWizz raises an alarm; an older checksum that does not agree is reported and never overwritten. Files are compared again after being moved to another volume and otherwise every 180 days.
 - "Check with MediaWizz" in the Explorer menu of media files and folders. The tray icon reports the result and lists the problems.
-- **Load protection.** "Idle" means spare capacity, not "nobody at the keyboard": a volume is left alone while other programs read from it (receivers over SMB, players, copies), all work pauses while the processor is busy and during quiet hours, and work resumes only after a calm period. MediaWizz itself runs with the lowest processor and I/O priority.
+- **Load protection.** "Idle" means spare capacity, not "nobody at the keyboard": a volume is left alone while other programs read a lot from it (a copy, a backup; 20 MB/s by default), all work pauses while the processor is busy and during quiet hours, and work resumes only after a calm period. MediaWizz itself runs with the lowest processor and I/O priority, so a film being played from the same volume gets its data first and is no reason to stop.
 - Backs up its database every day (the last 7 are kept).
 
 ## Install
@@ -98,7 +98,7 @@ check:
 ```yaml
 load:
   cpu_limit_percent: 60
-  foreign_read_limit_mb_per_second: 1
+  foreign_read_limit_mb_per_second: 20
   resume_after_seconds: 120
   quiet_hours:
   - 18:00-23:30

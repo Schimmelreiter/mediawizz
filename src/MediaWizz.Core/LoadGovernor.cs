@@ -11,6 +11,9 @@ public enum PauseReason
 
     /// <summary>Holding still for a moment to see whether others are reading.</summary>
     Listening,
+
+    /// <summary>The others are done; waiting whether it stays calm. The value is the seconds left.</summary>
+    Settling,
 }
 
 /// <summary>One measurement of the machine, taken every few seconds.</summary>
@@ -33,9 +36,11 @@ public sealed record VolumeDecision(string Volume, PauseReason Reason, double Va
 /// <summary>
 /// Decides, per volume, whether MediaWizz may touch it right now. Free capacity
 /// is what counts, not whether somebody sits at the computer: a volume is left
-/// alone while other programs (receivers over SMB, players, copies) read from it,
-/// all work stops while the processor is busy or during quiet hours, and work
-/// only resumes after things have stayed calm for a while.
+/// alone while other programs read a lot from it (a copy, a backup), all work
+/// stops while the processor is busy or during quiet hours, and work only
+/// resumes after things have stayed calm for a while. A film being played
+/// needs a few megabytes per second and is no reason to stop: MediaWizz reads
+/// with the lowest priority, so the player gets its data first anyway.
 ///
 /// While MediaWizz reads, the volume's counter also holds what Windows reads
 /// ahead for it, so the difference says little about others. When it looks
@@ -81,6 +86,11 @@ public sealed class LoadGovernor
                 _cpuBusy = false;
         }
 
+        // Calm again, but not for long enough yet: how many seconds are left.
+        double Left(DateTime? since) => Math.Max(0, (resume - (now - (since ?? now))).TotalSeconds);
+        var cpu = !_cpuBusy ? null
+            : sample.CpuPercent > Settings.CpuLimitPercent ? new VolumeDecision("", PauseReason.Cpu, sample.CpuPercent)
+            : new VolumeDecision("", PauseReason.Settling, Left(_cpuCalmSince));
         var quiet = QuietHours.Any(q => q.Contains(TimeOnly.FromDateTime(now)));
         var limit = Settings.ForeignReadLimitMbPerSecond * 1024 * 1024;
         var result = new List<VolumeDecision>();
@@ -123,8 +133,11 @@ public sealed class LoadGovernor
             var decision = !load.Online ? new VolumeDecision(name, PauseReason.Offline, 0)
                 : UserPaused ? new VolumeDecision(name, PauseReason.User, 0)
                 : quiet ? new VolumeDecision(name, PauseReason.QuietHours, 0)
-                : _cpuBusy ? new VolumeDecision(name, PauseReason.Cpu, sample.CpuPercent)
-                : busy ? new VolumeDecision(name, PauseReason.ForeignReads, load.ForeignBytesPerSecond / 1024 / 1024)
+                : cpu is not null ? cpu with { Volume = name }
+                : busy && load.ReadBytesPerSecond > limit
+                    ? new VolumeDecision(name, PauseReason.ForeignReads, load.ForeignBytesPerSecond / 1024 / 1024)
+                : busy ? new VolumeDecision(name, PauseReason.Settling,
+                    Left(_volumeCalmSince.TryGetValue(name, out var calm) ? calm : null))
                 : _listening.Contains(name) ? new VolumeDecision(name, PauseReason.Listening, 0)
                 : new VolumeDecision(name, PauseReason.None, 0);
             result.Add(decision);
@@ -140,6 +153,7 @@ public sealed class LoadGovernor
         PauseReason.Cpu => Text.Get("reason.cpu", d.Value),
         PauseReason.ForeignReads => Text.Get("reason.reads", d.Value),
         PauseReason.Offline => Text.Get("reason.offline"),
+        PauseReason.Settling => Text.Get("reason.settling", d.Value),
         _ => d.Reason.ToString(),
     };
 }

@@ -24,7 +24,7 @@ Geplant, in dieser Reihenfolge:
 - **Prüft jedes Video vollständig**, wenn gewünscht: ffmpeg spielt jede Datei von Anfang bis Ende ohne Ausgabe ab. Eigenheiten des Containers, die niemand bemerkt, zählen nicht; echte Fehler werden nach Stellen gezählt. Das Urteil lautet *ok*, *minor* (wenige kurze Fehler), *damaged* (beschädigt) oder *unplayable* (nicht abspielbar). Auch Dateien, die lange vor ihrer angegebenen Laufzeit enden, werden gefunden.
 - **Überwacht den Inhalt** mit einer CRC32 je Datei, die im selben Durchgang entsteht. Sie steht in der Datenbank, im NTFS-Stream `CRC32` der Datei (wie bei RapidCRC; die Zeitstempel bleiben unverändert) und in einer `.sfv` pro Ordner. Fremde Listen werden nur ergänzt. Sind Größe und Datum gleich, der Inhalt aber nicht, schlägt MediaWizz Alarm; eine abweichende ältere Prüfsumme wird gemeldet und nie überschrieben. Verglichen wird erneut nach dem Verschieben auf ein anderes Laufwerk und sonst alle 180 Tage.
 - „Mit MediaWizz prüfen“ im Explorer-Menü von Mediendateien und Ordnern. Das Tray-Symbol meldet das Ergebnis und listet die Probleme.
-- **Lastschutz.** Leerlauf heißt freie Kapazität, nicht „niemand am Rechner“: Ein Laufwerk bleibt unberührt, solange andere Programme davon lesen (Receiver per SMB, Player, Kopien). Bei ausgelastetem Prozessor und in Ruhezeiten ruht alles, und weiter geht es erst nach einer ruhigen Phase. MediaWizz selbst läuft mit niedrigster Prozessor- und E/A-Priorität.
+- **Lastschutz.** Leerlauf heißt freie Kapazität, nicht „niemand am Rechner“: Ein Laufwerk bleibt unberührt, solange andere Programme viel davon lesen (eine Kopie, eine Sicherung; Vorgabe 20 MB/s). Bei ausgelastetem Prozessor und in Ruhezeiten ruht alles, und weiter geht es erst nach einer ruhigen Phase. MediaWizz selbst läuft mit niedrigster Prozessor- und E/A-Priorität; ein Film, der vom selben Laufwerk abgespielt wird, bekommt seine Daten deshalb zuerst und ist kein Grund anzuhalten.
 - Sichert seine Datenbank täglich (die letzten 7 bleiben).
 
 ## Einrichten
@@ -98,7 +98,7 @@ check:
 ```yaml
 load:
   cpu_limit_percent: 60
-  foreign_read_limit_mb_per_second: 1
+  foreign_read_limit_mb_per_second: 20
   resume_after_seconds: 120
   quiet_hours:
   - 18:00-23:30

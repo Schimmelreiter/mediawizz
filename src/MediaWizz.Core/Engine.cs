@@ -43,6 +43,7 @@ public sealed partial class Engine
     private readonly List<Thread> _walks = [];
     private DateTime _nextBackup = DateTime.MinValue;
     private (DateTime Time, long Files, long Waiting, long ToCheck, long Bytes, long Problems) _counts;
+    private IReadOnlyDictionary<long, long>? _filesByVolume;
 
     public Engine(IPlatform platform, string dataDirectory, Log log)
     {
@@ -154,7 +155,7 @@ public sealed partial class Engine
         foreach (var d in _decisions)
         {
             var logged = _lastReason.GetValueOrDefault(d.Volume, PauseReason.Listening);
-            if (d.Reason == PauseReason.Listening || d.Reason == logged)
+            if (d.Reason is PauseReason.Listening or PauseReason.Settling || d.Reason == logged)
                 continue;
             _lastReason[d.Volume] = d.Reason;
             _log.Info($"{_volumes.FirstOrDefault(v => v.Guid == d.Volume)?.Label}: {(d.MayWork ? Text.Get("state.ready") : LoadGovernor.Describe(d))}");
@@ -733,12 +734,18 @@ public sealed partial class Engine
         {
             var (count, size) = db.CountToCheck(check, ffmpeg is not null);
             _counts = counts = (DateTime.UtcNow, db.CountFiles(), db.CountWaiting(), count, size, db.CountProblems());
+            _filesByVolume = db.CountFilesByVolume();
         }
+        var filesByVolume = _filesByVolume;
         var (_, files, waiting, toCheck, bytes, problems) = counts;
         var events = db?.RecentEvents(10).Select(e => $"{e.Time} {e.Kind} {e.Path} {e.Detail}".TrimEnd()).ToList() ?? [];
         lock (_gate)
         {
-            var volumes = _volumes.Select(v =>
+            // The watched folder itself may lie on a volume that holds nothing but junctions to the
+            // others. It is watched for new ones, but there is nothing to say about it.
+            bool Used(VolumeInfo v) => filesByVolume is null || _walking.Contains(v.Guid) || _measuring.ContainsKey(v.Guid)
+                || !_volumeIds.TryGetValue(v.Guid, out var id) || filesByVolume.GetValueOrDefault(id) > 0;
+            var all = _volumes.Select(v =>
             {
                 var d = _decisions.FirstOrDefault(x => x.Volume == v.Guid) ?? new VolumeDecision(v.Guid, PauseReason.Offline, 0);
                 var held = !d.MayWork && d.Reason != PauseReason.Listening;
@@ -748,8 +755,10 @@ public sealed partial class Engine
                 var brief = held ? Text.Get("held." + d.Reason) : text;
                 if (d.Reason is PauseReason.None or PauseReason.Listening && _measuring.GetValueOrDefault(v.Guid)?.Current is { } current)
                     text += $" ({current})";
-                return new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text, brief, v.Guid);
+                return (Volume: v, Status: new VolumeStatus(v.Label ?? v.Guid, v.Mount, d.MayWork, d.Reason.ToString(), text, brief, v.Guid));
             }).ToList();
+            var volumes = all.Where(x => Used(x.Volume)).Select(x => x.Status).ToList();
+            var unused = all.Where(x => !Used(x.Volume)).Select(x => x.Status).ToList();
             var state = _governor.UserPaused ? "paused"
                 : _walking.Count > 0 || _measuring.Count > 0 ? "running"
                 : "idle";
@@ -769,7 +778,8 @@ public sealed partial class Engine
                 problems,
                 check.Playback && ffmpeg is null ? Text.Get("hint.ffmpeg") : null,
                 _notices.ToList(),
-                link);
+                link,
+                unused);
         }
     }
 
